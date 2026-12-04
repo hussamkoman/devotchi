@@ -153,6 +153,8 @@ typedef struct {
     uint32_t card_closed_ms;
     /** Low-battery toasts already shown in this discharge (0, 1 or 2). */
     uint8_t low_pct_level;
+    /** The boot grace has run out; it never comes back in this boot. */
+    bool grace_over;
 } power_fsm_t;
 
 void power_fsm_init(power_fsm_t *f);

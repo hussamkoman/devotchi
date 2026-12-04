@@ -220,7 +220,11 @@ void power_fsm_update(power_fsm_t *f, const power_fsm_input_t *in, power_fsm_out
     out->deep_ms = in->ext_power ? in->usb_deep_timeout_ms : in->deep_timeout_ms;
 
     const bool usb_blocks = in->usb_host && !in->dry_run;
-    const bool in_grace = since(in->now_ms, in->boot_ms) < (uint32_t)in->boot_grace_s * 1000u;
+    /* Latched: the millisecond clock wraps after 49.7 days and would otherwise reopen the grace. */
+    if (!f->grace_over && since(in->now_ms, in->boot_ms) >= (uint32_t)in->boot_grace_s * 1000u) {
+        f->grace_over = true;
+    }
+    const bool in_grace = !f->grace_over;
 
     power_stage_t stage = screen_stage(f, in, out, last_user);
     out->blockers = idle_blockers(in, out, stage, usb_blocks, in_grace);

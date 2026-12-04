@@ -225,6 +225,22 @@ static void test_guard_boot_grace(void)
     TEST_ASSERT_TRUE(s_out.allow_light_sleep);
 }
 
+/* Past 2^31 ms of uptime the wrapped clock reads as "before boot"; the grace must stay over. */
+static void test_boot_grace_stays_over_after_wrap(void)
+{
+    reset(0);
+    s_in.screen_timeout_s = 1;
+    s_in.deep_timeout_ms = 5000;
+    at(GRACE_MS);
+    TEST_ASSERT_TRUE(s_out.enter_deep_sleep);
+    const uint32_t late = 0x80000000u + GRACE_MS;
+    s_in.last_user_ms = late - 10000u;
+    s_in.last_agent_ms = late - 10000u;
+    at(late);
+    TEST_ASSERT_EQUAL(0, s_out.blockers & POWER_BLOCK_BOOT_GRACE);
+    TEST_ASSERT_TRUE(s_out.enter_deep_sleep);
+}
+
 static void test_guard_never(void)
 {
     deep_due_setup();
@@ -908,6 +924,7 @@ int main(void)
     RUN_TEST(test_guard_usb_host);
     RUN_TEST(test_guard_provisioning);
     RUN_TEST(test_guard_boot_grace);
+    RUN_TEST(test_boot_grace_stays_over_after_wrap);
     RUN_TEST(test_guard_never);
     RUN_TEST(test_guard_stage);
     RUN_TEST(test_dry_run_ignores_usb_host_for_deep_only);
