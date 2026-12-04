@@ -99,6 +99,8 @@ static char s_token[STORAGE_TOKEN_SIZE];
 static char s_url_text[STORAGE_URL_SIZE];
 static url_t s_url;
 static bool s_url_valid;
+/* A `server <url>` that storage could not save; it stands in for the stored URL until the next reset. */
+static char s_url_unsaved[STORAGE_URL_SIZE];
 
 /* WiFi */
 static esp_err_t s_wifi_init_err;
@@ -225,7 +227,11 @@ static bool is_server_state(void)
 
 static void load_server_url(void)
 {
-    storage_get_server_url(s_url_text, NULL);
+    if (s_url_unsaved[0] != '\0') {
+        strlcpy(s_url_text, s_url_unsaved, sizeof(s_url_text));
+    } else {
+        storage_get_server_url(s_url_text, NULL);
+    }
     strlcpy(s_info.server, s_url_text, sizeof(s_info.server));
     s_url_valid = url_parse(s_url_text, &s_url);
     if (!s_url_valid) {
@@ -1036,14 +1042,9 @@ static void handle_request(app_request_t *req, uint32_t now)
             return;
         }
         const esp_err_t err = storage_set_server_url(base);
+        /* Degraded storage: the URL applies until the next reset, starting with this reconnect. */
+        strlcpy(s_url_unsaved, err == ESP_OK ? "" : base, sizeof(s_url_unsaved));
         reconnect_now(now);
-        if (err != ESP_OK) {
-            /* Degraded storage: the URL applies until the next reset. */
-            strlcpy(s_url_text, base, sizeof(s_url_text));
-            strlcpy(s_info.server, base, sizeof(s_info.server));
-            s_url = url;
-            s_url_valid = true;
-        }
         app_request_complete(true, err == ESP_OK ? "" : "in use; not saved (storage error)");
         return;
     }
