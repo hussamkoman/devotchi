@@ -621,7 +621,13 @@ static void btn_tick_cb(void *arg)
 static void on_button_raw(btn_id_t id, btn_raw_t raw, uint32_t now_ms)
 {
     const app_event_t ev = {.id = APP_EV_BTN_RAW, .t_ms = now_ms, .arg.u8 = {(uint8_t)id, (uint8_t)raw}};
-    app_post(&ev);
+    /*
+     * An edge is never dropped: a lost UP leaves btn_fsm holding the button,
+     * and its tick would then commit a hold nobody made. Each try already
+     * waits POST_TIMEOUT_MS for the app task to make room.
+     */
+    while (!app_post(&ev)) {
+    }
 }
 
 static void on_feedback_step(const feedback_step_t *step)
