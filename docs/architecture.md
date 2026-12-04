@@ -659,6 +659,11 @@ conditions; the `power` component executes it.
 | `off` | Panel in sleep (SLPIN), backlight 0, LVGL task parked | Link kept alive. CPU may scale down. On battery: WiFi MAX_MODEM and automatic light sleep; on USB: MIN_MODEM, no light sleep |
 | deep sleep | Everything off | Wake on any of the three buttons (ext1, any low). Cold boot |
 
+IDF isolates every pad in automatic light sleep. The display, backlight,
+motor, LED and charger status pads are exempt (`gpio_sleep_sel_dis`) and keep
+their awake levels and pull-ups. A wake from `off` runs the full panel setup
+(hardware reset, SLPOUT, orientation, colours, DISPON), not SLPOUT alone.
+
 Timeouts, with T = the Screen timeout setting (15, 30 (default), 60, 120 s
 or Never; Never keeps the stage at `active`):
 

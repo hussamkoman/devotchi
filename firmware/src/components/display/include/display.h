@@ -23,9 +23,10 @@ void display_unlock(void);
 void display_set_brightness(uint8_t percent);
 
 /**
- * Puts the panel into or out of sleep (SLPIN/SLPOUT) and switches the
- * backlight with it. After a wake the backlight comes on when the ui task
- * has drawn the whole screen again.
+ * Puts the panel into sleep (SLPIN), or wakes it with the full setup of
+ * display_init (hardware reset, SLPOUT, orientation and colours), and
+ * switches the backlight with it. After a wake the backlight comes on when
+ * the ui task has drawn the whole screen again.
  */
 esp_err_t display_sleep(bool sleep);
 

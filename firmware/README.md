@@ -325,4 +325,7 @@ Needs the owner with the hardware:
 - BLE provisioning end to end with the phone app, including `server=<url>`.
 - Everything with a real battery: percentages, charge and full detection,
   low and critical thresholds, protection sleep, the calibration factor.
-- Automatic light sleep on battery and current draw in each stage.
+- Automatic light sleep on battery and current draw in each stage: with the
+  screen off the backlight stays dark (no glow), the screen does not wake on
+  its own, idle deep sleep follows after the Deep sleep setting, and a button
+  wakes it with a picture.
