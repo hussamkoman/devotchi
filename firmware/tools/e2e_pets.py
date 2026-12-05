@@ -91,11 +91,12 @@ class PetsRun(Run):
 
     def step_record_pet(self):
         pet, pets = self.pets_state()
-        self.original_pet = pet["selected"]
         check(pets["partition"] in ("ok", "erased") and pets["slots"] == 8, f"pets partition: {pets}")
         for pid in TEST_IDS:
             if any(e["id"] == pid for e in pets["stored"]):
                 self.cmd(f"pet rm {pid}")
+        # Removing a selected test pet left by an earlier run selects the default built-in.
+        self.original_pet = self.pets_state()[0]["selected"]
         return f"selected {self.original_pet}; partition {pets['partition']}, {pets['slots']} slots"
 
     def step_pets_after_register(self):
