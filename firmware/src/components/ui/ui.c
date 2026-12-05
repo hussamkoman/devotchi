@@ -13,6 +13,7 @@
 #include "lvgl.h"
 
 #include <stdatomic.h>
+#include <stdint.h>
 #include <string.h>
 
 static const char *TAG = "ui";
@@ -136,12 +137,43 @@ lv_obj_t *ui_icon(lv_obj_t *parent, const char *icon, lv_color_t color, int32_t 
     return label;
 }
 
+/* FNV-1a of a label's text, kept in its user data by ui_label_set(). */
+static uint32_t text_hash(const char *s)
+{
+    uint32_t h = 2166136261u;
+    for (; *s != '\0'; s++) {
+        h = (h ^ (uint8_t)*s) * 16777619u;
+    }
+    return h;
+}
+
+/*
+ * True when the label already holds text. A label with dots writes them into
+ * its own text, so a cut text counts when it starts the text that was set
+ * and the hash of that text matches.
+ */
+static bool label_holds(lv_obj_t *label, const char *text)
+{
+    const char *held = lv_label_get_text(label);
+    if (strcmp(held, text) == 0) {
+        return true;
+    }
+    if (lv_label_get_long_mode(label) != LV_LABEL_LONG_MODE_DOTS ||
+        (uint32_t)(uintptr_t)lv_obj_get_user_data(label) != text_hash(text)) {
+        return false;
+    }
+    const size_t len = strlen(held);
+    return len >= LV_LABEL_DOT_NUM && strspn(held + len - LV_LABEL_DOT_NUM, ".") == LV_LABEL_DOT_NUM &&
+           strncmp(held, text, len - LV_LABEL_DOT_NUM) == 0;
+}
+
 void ui_label_set(lv_obj_t *label, const char *text)
 {
     /* Static: callers hold the ui lock, and a details page does not belong on a task stack. */
     static char clean[UI_LABEL_TEXT_SIZE];
     text_sanitize_device(clean, sizeof(clean), text != NULL ? text : "");
-    if (strcmp(lv_label_get_text(label), clean) != 0) {
+    if (!label_holds(label, clean)) {
+        lv_obj_set_user_data(label, (void *)(uintptr_t)text_hash(clean));
         lv_label_set_text(label, clean);
     }
 }
