@@ -2,7 +2,7 @@
 // recognising them in a settings file, and checking whether the installed
 // ones are current. Hooks that are not Devotchi's are never touched.
 
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { HOOK_MARKER_HEADER } from "@devotchi/shared";
@@ -265,16 +265,18 @@ export async function readSettings(path: string): Promise<SettingsFile> {
 
 /**
  * Atomic replace. A new file gets mode 0600 because it holds the token; an
- * existing one keeps its mode and its previous content is copied to .bak.
- * Returns the backup path, if one was written.
+ * existing one keeps its mode, minus group and other access when `holdsToken`
+ * (the hooks carry the token itself), and its previous content is copied to
+ * a 0600 .bak. Returns the backup path, if one was written.
  */
-export async function writeSettings(file: SettingsFile, data: Json): Promise<string | null> {
+export async function writeSettings(file: SettingsFile, data: Json, holdsToken: boolean): Promise<string | null> {
   const text = JSON.stringify(data, null, 2) + "\n";
   let backup: string | null = null;
   if (file.exists && file.text !== null) {
     backup = `${file.path}.bak`;
-    await writeFile(backup, file.text, { mode: 0o600 });
+    await writeFileAtomic(backup, file.text, 0o600);
   }
-  await writeFileAtomic(file.path, text, file.mode ?? 0o600);
+  const mode = file.mode ?? 0o600;
+  await writeFileAtomic(file.path, text, holdsToken ? mode & ~0o077 : mode);
   return backup;
 }

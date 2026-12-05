@@ -131,14 +131,26 @@ describe("devotchi setup", () => {
     expect(owned(settings)).toHaveLength(9);
   });
 
-  it("keeps the previous file as .bak and its mode", async () => {
+  it("keeps the previous file as a 0600 .bak and keeps its mode minus group and other access", async () => {
     const original = await writeSettingsJson(THIRD_PARTY);
     const { chmod } = await import("node:fs/promises");
-    await chmod(settingsFile(), 0o640);
+    await chmod(settingsFile(), 0o744);
+    await writeFile(settingsFile() + ".bak", "older", { mode: 0o644 });
+    await chmod(settingsFile() + ".bak", 0o644);
     await setup();
     expect(await readFile(settingsFile() + ".bak", "utf8")).toBe(original);
-    expect((await stat(settingsFile())).mode & 0o777).toBe(0o640);
+    expect((await stat(settingsFile() + ".bak")).mode & 0o777).toBe(0o600);
+    expect((await stat(settingsFile())).mode & 0o777).toBe(0o700);
+    expect(lines.join("\n")).toContain("only you can read it now");
     expect((await readdir(join(project, ".claude"))).sort()).toEqual(["settings.local.json", "settings.local.json.bak"]);
+  });
+
+  it("--env-token keeps the mode of an existing file, which then holds no token", async () => {
+    await writeSettingsJson(THIRD_PARTY);
+    const { chmod } = await import("node:fs/promises");
+    await chmod(settingsFile(), 0o644);
+    await setup({ envToken: true });
+    expect((await stat(settingsFile())).mode & 0o777).toBe(0o644);
   });
 
   it("migrates legacy v1 Devotchi hooks (token in the URL)", async () => {
