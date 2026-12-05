@@ -22,6 +22,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -31,12 +32,20 @@ static const char *TAG = "app";
 #define SNAPSHOT_TIMEOUT_MS  100
 #define TICK_PERIOD_US       1000000
 #define SETTING_TIMEOUT_MS   500
+/* APP_EV_SETTING_CHANGED: the setting id in the low byte, the request's sequence number above it. */
+#define SETTING_ID_MASK      0xFFu
+#define SETTING_SEQ_SHIFT    8
+_Static_assert(STORAGE_SETTING_COUNT <= SETTING_ID_MASK + 1, "a setting id fits the low byte");
 
 static QueueHandle_t s_queue;
 static SemaphoreHandle_t s_snapshot_lock;
 static esp_timer_handle_t s_tick_timer;
 static esp_timer_handle_t s_btn_timer;
 static SemaphoreHandle_t s_setting_applied;
+/* The sequence number of the last setting change the app task applied; app_setting_changed numbers them. */
+static atomic_uint s_setting_applied_seq;
+/* Console task only. */
+static uint32_t s_setting_seq;
 
 typedef enum {
     REQUEST_FREE,
@@ -558,7 +567,8 @@ static void handle_event(const app_event_t *ev)
         handle_power(ev);
         break;
     case APP_EV_SETTING_CHANGED:
-        app_apply_setting((storage_setting_t)ev->arg.u32);
+        app_apply_setting((storage_setting_t)(ev->arg.u32 & SETTING_ID_MASK));
+        atomic_store(&s_setting_applied_seq, ev->arg.u32 >> SETTING_SEQ_SHIFT);
         xSemaphoreGive(s_setting_applied);
         break;
     }
@@ -598,10 +608,27 @@ static void app_task(void *arg)
 
 bool app_setting_changed(storage_setting_t id)
 {
-    /* A wait that timed out leaves its signal behind; it must not answer this request. */
-    xSemaphoreTake(s_setting_applied, 0);
-    const app_event_t ev = {.id = APP_EV_SETTING_CHANGED, .arg.u32 = (uint32_t)id};
-    return app_post(&ev) && xSemaphoreTake(s_setting_applied, pdMS_TO_TICKS(SETTING_TIMEOUT_MS)) == pdTRUE;
+    /*
+     * An earlier request whose wait timed out still signals when the app task
+     * gets to it; only the signal that carries this request's number answers it.
+     */
+    s_setting_seq = (s_setting_seq + 1) & (UINT32_MAX >> SETTING_SEQ_SHIFT);
+    const uint32_t seq = s_setting_seq;
+    const app_event_t ev = {.id = APP_EV_SETTING_CHANGED, .arg.u32 = (seq << SETTING_SEQ_SHIFT) | (uint32_t)id};
+    if (!app_post(&ev)) {
+        return false;
+    }
+    const TickType_t start = xTaskGetTickCount();
+    const TickType_t limit = pdMS_TO_TICKS(SETTING_TIMEOUT_MS);
+    for (;;) {
+        const TickType_t waited = xTaskGetTickCount() - start;
+        if (waited >= limit || xSemaphoreTake(s_setting_applied, limit - waited) != pdTRUE) {
+            return false;
+        }
+        if (atomic_load(&s_setting_applied_seq) == seq) {
+            return true;
+        }
+    }
 }
 
 static void tick_cb(void *arg)
