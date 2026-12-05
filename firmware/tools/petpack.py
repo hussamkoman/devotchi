@@ -96,8 +96,30 @@ def u8(v, what):
     return v
 
 
+def integer(v, lo, hi, what):
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or (isinstance(v, float) and not v.is_integer()) \
+            or not lo <= v <= hi:
+        fail(f"{what} {v!r} is not an integer in {lo}..{hi}")
+    return int(v)
+
+
+def flag(obj, key, what, default=False):
+    v = obj.get(key, default)
+    if not isinstance(v, bool):
+        fail(f"{what}.{key} {v!r} is not true or false")
+    return v
+
+
+def only_keys(obj, keys, what):
+    for k in obj:
+        if k not in keys:
+            fail(f"{what}.{k}: unknown field (known: {', '.join(keys)})")
+
+
 # ---- encode ------------------------------------------------------------------
 def encode(src):
+    only_keys(src, ["id", "name", "rev", "tagline", "palette", "face", "aux_names", "aux", "overrides", "oscillators",
+                    "parts"], "pet")
     pid, name = src["id"], src["name"]
     if not (1 <= len(pid) <= 8 and all(c in "abcdefghijklmnopqrstuvwxyz0123456789" for c in pid)):
         fail(f"id {pid!r} is not [a-z0-9]{{1,8}}")
@@ -108,6 +130,8 @@ def encode(src):
         fail(f"tagline {tagline!r} is not 0..{TAGLINE_MAX} printable ASCII")
     rev = src.get("rev", 1)
     pal = src["palette"]
+    only_keys(pal, ["mode", "base", "accent", "cream", "sclera", "moods"], "palette")
+    only_keys(pal["moods"], MOODS, "palette.moods")
     mode = PALETTE_MODES.index(pal["mode"])
     shift = mode == 1
     palette = rgb(pal["base"]) + rgb(pal["accent"]) + rgb(pal["cream"]) + rgb(pal["sclera"])
@@ -120,6 +144,10 @@ def encode(src):
             palette += rgb(e) + b"\0"
 
     f = src["face"]
+    only_keys(f, ["eyes", "mouth", "brows", "eye_dx", "eye_y", "mouth_y", "mouth_hw", "sleep_drop", "replaces", "eye_sq",
+                  "mouth_sq", "sweat_y"], "face")
+    if not isinstance(f.get("brows"), bool):
+        fail(f"face.brows {f.get('brows')!r} is not true or false")
     acc_mask = 0
     for a in f.get("replaces", []):
         acc_mask |= 1 << ACCESSORIES.index(a)
@@ -129,6 +157,7 @@ def encode(src):
                   u8(f.get("mouth_sq", 16), "mouth_sq"), i8(f.get("sweat_y", -46), "sweat_y")])
 
     aux = b""
+    only_keys(src.get("aux", {}), MOODS + REACTS, "aux")
     for m in MOODS + REACTS:
         row = src.get("aux", {}).get(m, [0, 0, 0, 0])
         if len(row) != 4:
@@ -139,40 +168,51 @@ def encode(src):
     n_over = 0
     for m, chans in src.get("overrides", {}).items():
         for ch, v in chans.items():
+            if ch not in CHANNELS:
+                fail(f"overrides.{m}.{ch}: unknown channel")
             if ch == "lid" and v == "off":
                 v = LID_OFF
             elif ch == "accessory" and isinstance(v, str):
                 v = ACCESSORIES.index(v)
             elif ch == "glance" and isinstance(v, str):
                 v = GLANCES.index(v)
+            else:
+                v = integer(v, *CHANNEL_RANGE[CHANNELS.index(ch)], f"overrides.{m}.{ch}")
             over += struct.pack("<BBh", mood_number(m), CHANNELS.index(ch), v)
             n_over += 1
 
     osc = b""
     for o in src.get("oscillators", []):
+        only_keys(o, ["mood", "aux", "wave", "amp", "period_ms"], "oscillator")
         period = o.get("period_ms", 0)
         if period % OSC_UNIT_MS:
             fail(f"oscillator period {period} is not a multiple of {OSC_UNIT_MS} ms")
-        osc += bytes([mood_number(o["mood"]), o["aux"] | (WAVES.index(o["wave"]) << 2), i8(o["amp"], "amp"),
-                      u8(period // OSC_UNIT_MS, "period")])
+        aux_wave = integer(o.get("aux"), 0, 3, "oscillator aux") | (WAVES.index(o["wave"]) << 2)
+        osc += bytes([mood_number(o["mood"]), aux_wave, i8(o["amp"], "amp"), u8(period // OSC_UNIT_MS, "period")])
 
     names = {}
     parts = b""
     for i, p in enumerate(src["parts"]):
         shape = SHAPES.index(p["shape"])
+        geometry = ["x", "y", "w", "h", "r"] if shape == 0 else ["points", "width"] if shape == 1 else ["points"]
+        only_keys(p, ["name", "shape", "layer", "role", "mirror", "outline", "ring", "squash", "anchor", "drivers"] +
+                  geometry, f"parts[{i}]")
         drivers = p.get("drivers", [])
-        kind = shape | (LAYERS.index(p["layer"]) << 2) | (len(drivers) << 4) | (0x80 if p.get("mirror") else 0)
+        kind = shape | (LAYERS.index(p["layer"]) << 2) | (len(drivers) << 4) | \
+            (0x80 if flag(p, "mirror", f"parts[{i}]") else 0)
         role = ROLES.index(p["role"])
-        if p.get("outline") is False:
+        if not flag(p, "outline", f"parts[{i}]", True):
             role |= ROLE_NO_OUTLINE
         if "anchor" in p:
             role |= ROLE_ANCHOR
-        if p.get("ring"):
+        if flag(p, "ring", f"parts[{i}]"):
             role |= ROLE_RING
-        if p.get("squash"):
+        if flag(p, "squash", f"parts[{i}]"):
             role |= ROLE_SQUASH
         b = bytes([kind, role])
         if "anchor" in p:
+            if p["anchor"] not in names:
+                fail(f"parts[{i}].anchor {p['anchor']!r} is not the name of an earlier part")
             b += bytes([names[p["anchor"]]])
         if shape == 0:
             b += bytes([i8(p["x"], "x"), i8(p["y"], "y"), u8(p["w"], "w"), u8(p["h"], "h"), u8(p["r"], "r")])
@@ -182,16 +222,22 @@ def encode(src):
                 b += bytes([len(pts) | (p["width"] << 3)])
             for x, y in pts:
                 b += bytes([i8(x, "x"), i8(y, "y")])
+        n_pts = 1 if shape == 0 else len(p["points"])
         for d in drivers:
             op = OPS.index(d["op"])
+            what = f"parts[{i}] driver {d['op']}"
+            only_keys(d, ["op", "aux", "point", "scale"] if op <= 1 else ["op", "aux", "k"] if op == 3 else ["op", "aux"],
+                      what)
             if op <= 1:
-                arg = WHOLE if d.get("point", "whole") == "whole" else d["point"]
+                arg = WHOLE if d.get("point", "whole") == "whole" else integer(d["point"], 0, n_pts - 1, f"{what} point")
                 scale = d.get("scale", 16)
             else:
-                arg = d.get("k", 0)
+                arg = integer(d.get("k"), 0, 7, f"{what} k") if op == 3 else 0
                 scale = 0
-            b += bytes([d["aux"] | (op << 2) | (arg << 4), i8(scale, "scale")])
+            b += bytes([integer(d.get("aux"), 0, 3, f"{what} aux") | (op << 2) | (arg << 4), i8(scale, "scale")])
         if "name" in p:
+            if p["name"] in names:
+                fail(f"parts[{i}].name {p['name']!r} is used by an earlier part")
             names[p["name"]] = i
         parts += b
 
