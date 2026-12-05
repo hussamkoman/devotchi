@@ -80,6 +80,18 @@ export class Outbox {
 
   private enqueue(msg: ContentMessage): void {
     if (msg.type === "status" || msg.type === "mood") {
+      const index = this.queue.findIndex((queued) => queued.type === msg.type);
+      const replaced = this.queue[index];
+      // A status without a mood keeps the mood, so the mood of the status it replaces still has to go out.
+      if (
+        msg.type === "status" &&
+        msg.mood === undefined &&
+        replaced?.type === "status" &&
+        replaced.mood !== undefined &&
+        !this.queue.slice(index + 1).some((queued) => queued.type === "mood")
+      ) {
+        msg = { ...msg, mood: replaced.mood };
+      }
       this.queue = this.queue.filter((queued) => queued.type !== msg.type);
     } else {
       const notifies = this.queue.filter((queued) => queued.type === "notify");

@@ -18,7 +18,9 @@ export interface SessionPrefixFamily {
 /**
  * The only prefix rules a session grant may carry, each exactly
  * `<program> <word>` or `<program> run <script>`. Commands whose arguments
- * can name another program to run never belong here.
+ * can name another program to run or a file to write never belong here:
+ * not `go` (`-exec`, `-toolexec`, `-vettool`), `cargo` (`--config` runner)
+ * or `git diff|log|show` (`--output=<file>`).
  */
 export const SESSION_PREFIX_FAMILIES: readonly SessionPrefixFamily[] = [
   {
@@ -27,9 +29,7 @@ export const SESSION_PREFIX_FAMILIES: readonly SessionPrefixFamily[] = [
     words: ["test", "lint", "build", "typecheck", "check", "format"],
   },
   { name: "Named script", programs: ["npm", "pnpm", "yarn", "bun"], words: ["run"], script: /^[A-Za-z0-9:_-]{1,40}$/ },
-  { name: "Cargo", programs: ["cargo"], words: ["test", "build", "check", "clippy", "fmt"] },
-  { name: "Go", programs: ["go"], words: ["test", "build", "vet"] },
-  { name: "Git, read-only", programs: ["git"], words: ["status", "diff", "log", "show"] },
+  { name: "Git status", programs: ["git"], words: ["status"] },
 ];
 
 /** First words that run other code given as arguments (protocol 14.2 rule 6). */
@@ -65,6 +65,8 @@ const isObj = (value: unknown): value is Obj => typeof value === "object" && val
 
 const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+/** Quoting, escapes, grouping and expansions: the shell would run another first word than the one written. */
+const SHELL_SYNTAX = /["'\\`$(){}]/;
 
 /** The single usable `addRules` suggestion (rule 3), or null. */
 function suggestedRule(suggestions: unknown): string | null {
@@ -87,11 +89,17 @@ function isAllowlistedPrefix(rule: string): boolean {
   });
 }
 
-/** Rule 6. Leading `NAME=value` words are skipped: the program is what follows them. */
+/**
+ * Rule 6. Leading `NAME=value` words are skipped: the program is what follows
+ * them. Shell syntax in those words or the first word (`'python3'`, `\bash`,
+ * `(sh`, `A=$(x)`) is refused, since the denylist compares words literally.
+ */
 function deniedProgram(rule: string): boolean {
   const words = rule.split(" ").filter((word) => word !== "");
-  while (words.length > 0 && ASSIGNMENT.test(words[0]!)) words.shift();
-  if (words.length === 0) return true;
+  while (words.length > 0 && ASSIGNMENT.test(words[0]!)) {
+    if (SHELL_SYNTAX.test(words.shift()!)) return true;
+  }
+  if (words.length === 0 || SHELL_SYNTAX.test(words[0]!)) return true;
   const first = words[0]!.slice(words[0]!.lastIndexOf("/") + 1);
   const second = words[1] ?? "";
   if (GRANT_DENIED_FIRST_WORDS.includes(first)) return true;

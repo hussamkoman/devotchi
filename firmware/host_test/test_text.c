@@ -145,6 +145,10 @@ static void test_wrap_lines_table(void)
         {"space at limit", "abcdefghij klm", 10, 2},
         {"exact then newline", "abcdefghij\nk", 10, 2},
         {"leading spaces then long word", " abcdefghijklm", 10, 2},
+        {"break on spaces before newline", "aaaa \nbb", 4, 2},
+        {"break on spaces before newline mid text", "aaa bbb \ncc", 7, 2},
+        {"break on spaces before blank line", "aaaa \n\nbb", 4, 3},
+        {"break on spaces before trailing newline", "aaaa  \n", 4, 1},
         {"zero cols", "abc", 0, 0},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
@@ -172,6 +176,8 @@ static void test_wrap_page_content(void)
     TEST_ASSERT_EQUAL_STRING("abcdefghij\nklmnopqrst\nuvwxy", out);
     TEST_ASSERT_TRUE(text_wrap_page(out, sizeof(out), "ab\n\ncd", 10, 6, 0));
     TEST_ASSERT_EQUAL_STRING("ab\n\ncd", out);
+    TEST_ASSERT_TRUE(text_wrap_page(out, sizeof(out), "aaaa \nbb", 4, 6, 0));
+    TEST_ASSERT_EQUAL_STRING("aaaa\nbb", out);
 }
 
 static void test_wrap_bounds(void)
@@ -330,6 +336,8 @@ static void test_wrap_lines_first(void)
     TEST_ASSERT_EQUAL_size_t(2, text_wrap_lines_first("one two three\nnext", 10));
     TEST_ASSERT_EQUAL_size_t(3, text_wrap_lines_first("aaaaaaaaaabbbbbbbbbbcc", 10));
     TEST_ASSERT_EQUAL_size_t(1, text_wrap_lines_first("\nsecond", 10));
+    TEST_ASSERT_EQUAL_size_t(1, text_wrap_lines_first("aaaa \nbb", 4));
+    TEST_ASSERT_EQUAL_size_t(2, text_wrap_lines_first("aaa bbb \ncc", 3));
     TEST_ASSERT_EQUAL_size_t(0, text_wrap_lines_first("abc", 0));
 }
 

@@ -30,6 +30,12 @@ typedef enum {
 #define POWER_FSM_NEVER_CLOCK_MS   120000u
 /** The going-to-sleep screen (91) shows this long before an idle deep sleep. */
 #define POWER_FSM_SLEEP_WARN_MS    10000u
+/**
+ * Stamps older than this read as this old: the millisecond clock wraps, and a
+ * difference past 2^31 ms would read as a stamp ahead of now. power_fsm_update
+ * must run at least once in every such span.
+ */
+#define POWER_FSM_MAX_AGE_MS       (1u << 30)
 /** Low-battery toasts (90), once each per discharge. */
 #define POWER_FSM_LOW_PCT_1        15
 #define POWER_FSM_LOW_PCT_2        8
@@ -137,6 +143,12 @@ typedef struct {
     uint32_t agent_idle_ms;
 } power_fsm_output_t;
 
+/** An input stamp as given and the same stamp held within POWER_FSM_MAX_AGE_MS of now. */
+typedef struct {
+    uint32_t raw_ms;
+    uint32_t ms;
+} power_fsm_stamp_t;
+
 typedef struct {
     bool started;
     power_stage_t stage;
@@ -153,6 +165,10 @@ typedef struct {
     uint32_t card_closed_ms;
     /** Low-battery toasts already shown in this discharge (0, 1 or 2). */
     uint8_t low_pct_level;
+    /** The boot grace has run out; it never comes back in this boot. */
+    bool grace_over;
+    power_fsm_stamp_t user;
+    power_fsm_stamp_t agent;
 } power_fsm_t;
 
 void power_fsm_init(power_fsm_t *f);

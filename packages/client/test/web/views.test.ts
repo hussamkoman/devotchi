@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ServerToConsumerMessage } from "@devotchi/shared";
 import { initialState, reduce, type Reply, type State } from "../../web/src/store.js";
 import { CONFIRM_MS } from "../../web/src/views/card.js";
-import { RequestList } from "../../web/src/views/requests.js";
+import { ARM_MOVED_MS, ARM_MS, RequestList } from "../../web/src/views/requests.js";
 
 const id = (n: number) => n.toString(16).padStart(32, "0");
 
@@ -36,6 +36,39 @@ describe("request list rendering", () => {
     view.update(state, 1000);
     expect(observer.takeRecords().concat(mutations).filter((m) => m.type === "childList")).toEqual([]);
     observer.disconnect();
+  });
+});
+
+describe("request list arming", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("ignores keys and clicks on a card that just moved into the place of another one", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10_000);
+    const list = document.createElement("div");
+    const empty = document.createElement("p");
+    document.body.replaceChildren(list, empty);
+    const replies: [string, Reply][] = [];
+    const view = new RequestList(list, empty, { reply: (rid, r) => replies.push([rid, r]), touch: () => undefined });
+    const key = (k: string) => view.keydown(new KeyboardEvent("keydown", { key: k }));
+    let state = withRequests(2);
+    view.update(state, Date.now());
+    // A new card arms for ARM_MS.
+    key("a");
+    expect(replies).toEqual([]);
+    vi.advanceTimersByTime(ARM_MS);
+    view.update(state, Date.now());
+
+    state = reduce(state, { type: "frame", now: 0, msg: { type: "dismiss", id: id(1), reason: "timeout" } });
+    view.update(state, Date.now());
+    const allow = list.querySelector<HTMLButtonElement>(`[data-id="${id(2)}"] button.approve`)!;
+    expect(key("a")).toBe(true);
+    allow.click();
+    expect(replies).toEqual([]);
+
+    vi.advanceTimersByTime(ARM_MOVED_MS);
+    key("a");
+    expect(replies).toEqual([[id(2), { kind: "allow" }]]);
   });
 });
 

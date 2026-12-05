@@ -332,7 +332,9 @@ export class Sim {
 
   /** Sends the indexes as given; the server checks them against the question. */
   answerQuestion(answers: QuestionAnswer[], id?: string): boolean {
-    return this.answer(id ?? this.firstOf("question"), (target) => buildQuestionResponse(target, answers));
+    const target = id ?? this.firstOf("question");
+    if (target === undefined) return false;
+    return this.answer(target, (question) => buildQuestionResponse(question, answers));
   }
 
   extend(id?: string): boolean {
@@ -349,6 +351,7 @@ export class Sim {
     if (verb === undefined || verb === "") return;
     let sent: boolean;
     let id: string | undefined;
+    let pending = "request";
     try {
       switch (verb) {
         case "approve":
@@ -364,12 +367,15 @@ export class Sim {
           break;
         case "answer":
           id = args[1];
+          pending = "question";
           sent = this.answerQuestion(parseAnswers(args[0] ?? ""), id);
           break;
         case "plan": {
           id = args[1] ?? this.firstOf("plan");
+          pending = "plan";
           const policy = parsePlanPolicy(args[0] ?? "");
-          sent = policy === "terminal" || policy === "manual" ? this.defer(id) : this.decide(PLAN_CHOICES[policy], id);
+          // Without a plan to aim at, defer and decide would fall back to the first request of any kind.
+          sent = id === undefined ? false : policy === "terminal" || policy === "manual" ? this.defer(id) : this.decide(PLAN_CHOICES[policy], id);
           break;
         }
         default:
@@ -382,7 +388,7 @@ export class Sim {
       this.emit("error", { message: errorMessage(err) });
       return;
     }
-    if (!sent) this.emit("error", { message: id === undefined ? "no pending request" : `no pending request ${id}` });
+    if (!sent) this.emit("error", { message: id === undefined ? `no pending ${pending}` : `no pending ${pending} ${id}` });
   }
 
   private emit(event: string, fields: Record<string, unknown> = {}): void {

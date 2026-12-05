@@ -226,6 +226,32 @@ describe("formatToolCall cmd and cut", () => {
     expect(formatToolCall("Bash", { command: "ls -la\npwd" })).not.toHaveProperty("cut");
   });
 
+  // The change lines alone would show one replacement or an empty change (protocol 14.2).
+  it("shows replace_all and a notebook edit mode on the count line", () => {
+    const edit = formatToolCall("Edit", { file_path: "/home/u/proj/a.ts", old_string: "foo", new_string: "bar", replace_all: true }, CWD);
+    expect(edit).toMatchObject({ cmd: "a.ts\n+1 -1 lines, replace all\n- foo\n+ bar", details: "-1 +1 lines, replace all\n- foo\n+ bar" });
+    expect(formatToolCall("Edit", { file_path: "/home/u/proj/a.ts", old_string: "foo", new_string: "bar", replace_all: false }, CWD).cmd).toBe(
+      "a.ts\n+1 -1 lines\n- foo\n+ bar",
+    );
+    const multi = formatToolCall(
+      "MultiEdit",
+      {
+        file_path: "/home/u/proj/a.ts",
+        edits: [
+          { old_string: "a", new_string: "b", replace_all: true },
+          { old_string: "c", new_string: "d" },
+          { old_string: "e", new_string: "f", replace_all: true },
+        ],
+      },
+      CWD,
+    );
+    expect(multi.cmd.split("\n")[1]).toBe("+3 -3 lines, replace all in edits 1 3");
+    const del = formatToolCall("NotebookEdit", { notebook_path: "/home/u/proj/nb.ipynb", cell_id: "abc\n+ x", edit_mode: "delete" }, CWD);
+    expect(del.cmd).toBe("nb.ipynb\n+0 -0 lines, delete cell abc + x");
+    const replace = formatToolCall("NotebookEdit", { notebook_path: "/home/u/proj/nb.ipynb", new_source: "x" }, CWD);
+    expect(replace.cmd).toBe("nb.ipynb\n+1 -0 lines\n+ x");
+  });
+
   it("keeps a tab in Edit content as two spaces without cut", () => {
     expect(formatToolCall("Edit", { file_path: "/p/a.go", old_string: "\tx := 1", new_string: "\tx := 2" }, CWD)).not.toHaveProperty("cut");
   });

@@ -1,6 +1,6 @@
 // `devotchi login` and `devotchi logout` (multi-user servers).
 
-import { createInterface } from "node:readline";
+import { createInterface, type Interface } from "node:readline";
 import { ApiClient, ApiError } from "../api.js";
 import { CLI_TOKEN_LABEL } from "../credentials.js";
 import { ConfigStore } from "../config.js";
@@ -12,22 +12,47 @@ export interface PromptIo {
   output: NodeJS.WriteStream;
 }
 
+/** Lines of a piped input, shared by every prompt so a line read ahead is not lost. */
+interface PipeLines {
+  lines: string[];
+  closed: boolean;
+  wake: (() => void) | null;
+  rl: Interface;
+}
+
+const pipes = new WeakMap<NodeJS.ReadStream, PipeLines>();
+
+async function nextPipeLine(input: NodeJS.ReadStream): Promise<string | null> {
+  let pipe = pipes.get(input);
+  if (pipe === undefined) {
+    const created: PipeLines = { lines: [], closed: false, wake: null, rl: createInterface({ input, terminal: false }) };
+    created.rl.on("line", (line) => {
+      created.lines.push(line);
+      created.rl.pause();
+      created.wake?.();
+    });
+    created.rl.on("close", () => {
+      created.closed = true;
+      created.wake?.();
+    });
+    pipes.set(input, created);
+    pipe = created;
+  }
+  while (pipe.lines.length === 0 && !pipe.closed) {
+    pipe.rl.resume();
+    await new Promise<void>((resolve) => (pipe.wake = resolve));
+    pipe.wake = null;
+  }
+  return pipe.lines.shift() ?? null;
+}
+
 /** One line from a pipe, or typed on a terminal without echo. */
-export function readLine(prompt: string, io: PromptIo, secret: boolean): Promise<string> {
+export async function readLine(prompt: string, io: PromptIo, secret: boolean): Promise<string> {
   const { input, output } = io;
   if (!input.isTTY) {
-    return new Promise((resolve, reject) => {
-      const rl = createInterface({ input, terminal: false });
-      let done = false;
-      rl.once("line", (line) => {
-        done = true;
-        rl.close();
-        resolve(line);
-      });
-      rl.once("close", () => {
-        if (!done) reject(new UsageError(`no ${secret ? "password" : "input"} on standard input`));
-      });
-    });
+    const line = await nextPipeLine(input);
+    if (line === null) throw new UsageError(`no ${secret ? "password" : "input"} on standard input`);
+    return line;
   }
   output.write(prompt);
   if (!secret) {

@@ -203,6 +203,32 @@ class Format(unittest.TestCase):
         with self.assertRaisesRegex(petpack.PackError, "role"):
             petpack.decode(self.reseal(bad))
 
+    def test_refuses_sources_the_typescript_codec_refuses(self):
+        def changed(edit):
+            src = copy.deepcopy(source("devo"))
+            edit(src)
+            return src
+
+        def driver(part, index, **fields):
+            return lambda s: s["parts"][part]["drivers"][index].update(fields)
+
+        cases = (
+            (driver(1, 0, aux=4), "aux"),
+            (driver(1, 0, point=4), "point"),
+            (driver(3, 0, k=9), " k "),
+            (driver(1, 0, k=1), "unknown field"),
+            (lambda s: s["oscillators"][0].update(aux=4), "oscillator aux"),
+            (lambda s: s["parts"][2].update(name="stem"), "used by an earlier part"),
+            (lambda s: s["face"].update(brows="false"), "brows"),
+            (lambda s: s["parts"][2].update(ring="yes"), "ring"),
+            (lambda s: s.setdefault("overrides", {}).update(idle={"eye_size": True}), "eye_size"),
+            (lambda s: s["parts"][1].update(driver=[]), "unknown field"),
+            (lambda s: s.update(colour="#000000"), "unknown field"),
+        )
+        for edit, message in cases:
+            with self.assertRaisesRegex(petpack.PackError, message):
+                petpack.encode(changed(edit))
+
     def test_older_packs_keep_their_bytes(self):
         for pid, crc in (("mochi", "fafce045"), ("ember", "8f684d5d"), ("sprout", "0a07c880")):
             pack = petpack.encode(source(pid))

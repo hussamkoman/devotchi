@@ -60,7 +60,7 @@ export async function runSetup(options: SetupOptions, io: SetupIo): Promise<numb
       io.out(`No Devotchi hooks in ${path}; nothing changed.`);
       return 0;
     }
-    const backup = await writeSettings(file, settings);
+    const backup = await writeSettings(file, settings, false);
     io.out(`Removed ${removed} Devotchi hook${removed === 1 ? "" : "s"} from ${path}.`);
     if (backup !== null) io.out(`The previous file is saved as ${backup}; it may contain a token, so do not commit it.`);
     return 0;
@@ -105,7 +105,7 @@ export async function runSetup(options: SetupOptions, io: SetupIo): Promise<numb
     envToken ? { envVar: TOKEN_ENV_VAR } : { token: creds.token },
   );
   await mkdir(dirname(path), { recursive: true });
-  const backup = await writeSettings(file, settings);
+  const backup = await writeSettings(file, settings, !envToken);
 
   io.out(`Installed ${DEVOTCHI_HOOKS.length} Devotchi hooks in ${path}.`);
   io.out(`  Server: ${url}${creds.roomId !== "" ? `, room ${creds.roomId}` : ""}`);
@@ -115,6 +115,9 @@ export async function runSetup(options: SetupOptions, io: SetupIo): Promise<numb
       : `  Token: ${maskToken(creds.token)} (sent in the Authorization header, never in the URL)`,
   );
   if (removed > 0) io.out(`  Replaced ${removed} older Devotchi hook${removed === 1 ? "" : "s"}; other hooks were kept.`);
+  if (!envToken && file.mode !== null && (file.mode & 0o077) !== 0) {
+    io.out(`  ${path} holds the token, so only you can read it now (--env-token keeps the token out of it).`);
+  }
   if (backup !== null) io.out(`  The previous file is saved as ${backup}; it may contain a token, so do not commit it.`);
   if (options.shareText !== undefined) {
     io.out(`  Stop notifications ${options.shareText ? "now include" : "no longer include"} the first line of Claude's reply.`);

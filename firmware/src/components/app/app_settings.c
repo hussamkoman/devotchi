@@ -428,11 +428,16 @@ void app_settings_on_request(app_request_t *req, uint32_t now)
         app_request_complete(true, "");
         return;
     }
+    const bool editing = s_active && s_menu.view == SETTINGS_VIEW_EDITOR;
     uint16_t values[SETTINGS_VALUE_COUNT];
     load_values(values);
     if (!settings_menu_open_path(&s_menu, req->text, values, desk(), now)) {
         app_request_complete(false, "settings open top|quick|display|clock|haptics_led|network[/<row>]");
         return;
+    }
+    if (editing) {
+        /* The replaced editor never got its Save: the stored brightness is back in effect. */
+        display_set_brightness((uint8_t)storage_get_setting(STORAGE_SETTING_BRIGHTNESS));
     }
     s_active = true;
     s_picker = false;

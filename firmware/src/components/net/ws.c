@@ -22,6 +22,12 @@ static const char *TAG = "ws";
 #define PING_INTERVAL_S      20
 #define PONG_TIMEOUT_S       60
 #define AUTH_HEADER_SIZE     (sizeof("Authorization: Bearer \r\n") + NET_TOKEN_SIZE)
+/* How long a complete message waits for a free pool slot while the app task catches up. */
+#define POOL_WAIT_MS         1000
+#define POOL_RETRY_MS        10
+/* A redirect is reported as this status; the client does not tell which 3xx it was. */
+#define HTTP_REDIRECT        300
+#define URI_SIZE             192
 
 static net_event_cb_t s_cb;
 static const char *s_task_name;
@@ -41,6 +47,9 @@ static ws_reasm_t s_reasm;
 static uint16_t s_close_code;
 static uint16_t s_http_status;
 static bool s_down_posted;
+/* The URI ws_start() was given, with its port written out, and whether the client has begun a connect. */
+static char s_uri[URI_SIZE];
+static bool s_connect_begun;
 
 static net_ws_msg_t *pool_take(void)
 {
@@ -68,7 +77,12 @@ uint32_t ws_rx_dropped(void)
 
 static void deliver_message(void)
 {
+    /* Waiting holds back the socket, so a burst of frames slows down instead of losing one. */
     net_ws_msg_t *msg = pool_take();
+    for (uint32_t waited = 0; msg == NULL && waited < POOL_WAIT_MS; waited += POOL_RETRY_MS) {
+        vTaskDelay(pdMS_TO_TICKS(POOL_RETRY_MS));
+        msg = pool_take();
+    }
     if (msg == NULL) {
         atomic_fetch_add(&s_rx_dropped, 1);
         return;
@@ -103,6 +117,20 @@ static void on_ws_event(void *arg, esp_event_base_t base, int32_t id, void *even
     (void)base;
     const esp_websocket_event_data_t *data = event_data;
     switch (id) {
+    case WEBSOCKET_EVENT_BEFORE_CONNECT:
+        /*
+         * With auto-reconnect off, only a 3xx answer to the upgrade starts a
+         * second connect, and the client would send the token to the host
+         * it names. The connect goes back to the requested URI instead, and
+         * the redirect ends this client like any refused upgrade.
+         */
+        if (s_connect_begun) {
+            esp_websocket_client_set_uri(data->client, s_uri);
+            s_http_status = HTTP_REDIRECT;
+            post_down_once();
+        }
+        s_connect_begun = true;
+        break;
     case WEBSOCKET_EVENT_CONNECTED: {
         ws_reasm_reset(&s_reasm);
         s_close_code = 0;
@@ -169,6 +197,16 @@ esp_err_t ws_start(const char *uri, const char *token)
      */
     esp_log_level_set("transport_ws", ESP_LOG_NONE);
 
+    /* A redirect is answered by a connect to this URI; the port is explicit, as the redirect may have changed it. */
+    const char *host = strstr(uri, "://");
+    ESP_RETURN_ON_FALSE(host != NULL, ESP_ERR_INVALID_ARG, TAG, "uri");
+    host += 3;
+    const int host_end = (int)(host - uri + strcspn(host, ":/"));
+    const int u = uri[host_end] == ':' ? snprintf(s_uri, sizeof(s_uri), "%s", uri)
+                                       : snprintf(s_uri, sizeof(s_uri), "%.*s:%u%s", host_end, uri,
+                                                  strncmp(uri, "wss:", 4) == 0 ? 443u : 80u, uri + host_end);
+    ESP_RETURN_ON_FALSE(u > 0 && (size_t)u < sizeof(s_uri), ESP_ERR_INVALID_SIZE, TAG, "uri too long");
+
     /* The client copies uri and headers during init. */
     static char headers[AUTH_HEADER_SIZE];
     const int n = snprintf(headers, sizeof(headers), "Authorization: Bearer %s\r\n", token);
@@ -193,6 +231,7 @@ esp_err_t ws_start(const char *uri, const char *token)
     ESP_RETURN_ON_FALSE(client != NULL, ESP_ERR_NO_MEM, TAG, "client init");
 
     s_down_posted = false;
+    s_connect_begun = false;
     s_close_code = 0;
     s_http_status = 0;
     esp_err_t err = esp_websocket_register_events(client, WEBSOCKET_EVENT_ANY, on_ws_event, NULL);

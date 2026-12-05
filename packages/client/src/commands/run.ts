@@ -11,6 +11,8 @@ import { minutesSeconds } from "../format.js";
 /** "_succeeded" is the longest suffix; events are at most 40 bytes. */
 const LABEL_MAX = 40 - "_succeeded".length;
 const FORWARDED_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+/** The terminal sends these to its whole foreground process group, the child included. */
+const TERMINAL_SIGNALS: ReadonlySet<NodeJS.Signals> = new Set(["SIGINT", "SIGHUP"]);
 
 export function labelFor(command: string): string {
   const label = basename(command)
@@ -34,7 +36,11 @@ export async function runCommand(argv: string[], options: RunOptions, io: Io): P
 
   const started = Date.now();
   const child = spawn(command, args, { stdio: "inherit" });
+  // The handlers keep devotchi alive until the child exits. A second copy of
+  // a terminal signal would make many tools force-quit and skip their cleanup.
+  const fromTerminal = process.stdin.isTTY === true;
   const forward = (signal: NodeJS.Signals) => () => {
+    if (fromTerminal && TERMINAL_SIGNALS.has(signal)) return;
     child.kill(signal);
   };
   const handlers = FORWARDED_SIGNALS.map((signal) => [signal, forward(signal)] as const);

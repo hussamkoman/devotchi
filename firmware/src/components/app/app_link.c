@@ -53,10 +53,18 @@ static const char *TAG = "link";
 #define POLL_DEFAULT_MS         2000
 #define RATE_LIMIT_WAIT_MS      10000
 #define CODE_DEFAULT_LIFE_S     300
+/* A longer lifetime from the server is cut to this, so the deadline stays within the clock's range. */
+#define CODE_MAX_LIFE_S         3600
 #define CLOSE_REVOKED           4003
 #define CLOSE_UNSUPPORTED       4002
 #define HTTP_UNAUTHORIZED       401
 #define TX_SIZE                 512
+/*
+ * How long a WiFi or provisioning event is offered to a full app queue. The
+ * wait is bounded because these events come from the system event loop, which
+ * the app task itself waits on when prov_finish() unregisters handlers.
+ */
+#define NET_EVENT_RETRY_MS      5000
 #define LINE_SIZE               64
 
 typedef enum {
@@ -91,6 +99,8 @@ static bool s_screen_valid;
 static ui_screen_id_t s_screen;
 /* The pet, approval or identify screen is up, so buttons belong to the request flow. */
 static bool s_flow_shown;
+/* The low-battery warning covers whatever screen was up. */
+static bool s_lowbatt_shown;
 static preview_t s_preview;
 static esp_timer_handle_t s_timer;
 
@@ -99,6 +109,8 @@ static char s_token[STORAGE_TOKEN_SIZE];
 static char s_url_text[STORAGE_URL_SIZE];
 static url_t s_url;
 static bool s_url_valid;
+/* A `server <url>` that storage could not save; it stands in for the stored URL until the next reset. */
+static char s_url_unsaved[STORAGE_URL_SIZE];
 
 /* WiFi */
 static esp_err_t s_wifi_init_err;
@@ -225,7 +237,11 @@ static bool is_server_state(void)
 
 static void load_server_url(void)
 {
-    storage_get_server_url(s_url_text, NULL);
+    if (s_url_unsaved[0] != '\0') {
+        strlcpy(s_url_text, s_url_unsaved, sizeof(s_url_text));
+    } else {
+        storage_get_server_url(s_url_text, NULL);
+    }
     strlcpy(s_info.server, s_url_text, sizeof(s_info.server));
     s_url_valid = url_parse(s_url_text, &s_url);
     if (!s_url_valid) {
@@ -274,7 +290,14 @@ static bool on_net_event(const net_event_t *ev)
         out.arg.ptr = (void *)ev->u.job;
         break;
     }
-    return app_post(&out);
+    /* No retry or later check recovers a lost WiFi or provisioning event, so it is offered again for a while. */
+    const bool retry = out.id == APP_EV_WIFI_UP || out.id == APP_EV_WIFI_DOWN || out.id == APP_EV_PROV;
+    while (!app_post(&out)) {
+        if (!retry || app_now_ms() - out.t_ms >= NET_EVENT_RETRY_MS) {
+            return false;
+        }
+    }
+    return true;
 }
 
 static void on_timer(void *arg)
@@ -486,7 +509,8 @@ static void reconnect_now(uint32_t now)
     s_info.rejected_401 = 0;
     s_info.last_error[0] = '\0';
     request_stop(now);
-    if (!s_wifi_up) {
+    /* During provisioning NET_EV_PROV_END continues from the stored token and URL. */
+    if (!s_wifi_up || s_state == APP_STATE_PROVISIONING) {
         return;
     }
     if (s_token[0] == '\0') {
@@ -536,6 +560,9 @@ static void on_pair_start_result(const net_job_result_t *r, uint32_t now)
         pair_code_normalise(r->code, s_pair.code);
         strlcpy(s_pair.secret, r->secret, sizeof(s_pair.secret));
         s_pair.total_s = r->expires_in_s != 0 ? r->expires_in_s : CODE_DEFAULT_LIFE_S;
+        if (s_pair.total_s > CODE_MAX_LIFE_S) {
+            s_pair.total_s = CODE_MAX_LIFE_S;
+        }
         s_pair.expires_at = after(now, s_pair.total_s * 1000);
         s_pair.poll_ms = r->poll_interval_ms != 0 ? r->poll_interval_ms : POLL_DEFAULT_MS;
         if (s_pair.poll_ms < POLL_MIN_MS) {
@@ -555,10 +582,12 @@ static void on_pair_start_result(const net_job_result_t *r, uint32_t now)
 
 static void on_pair_poll_result(const net_job_result_t *r, uint32_t now)
 {
-    if (s_pair.phase != PAIR_SHOWING) {
+    const bool paired = r->err == ESP_OK && r->http_status == 200 && r->token[0] != '\0';
+    /* A code confirmed while it expired or was refreshed still pairs: the server has already handed out the token. */
+    if (s_pair.phase == PAIR_IDLE || (s_pair.phase == PAIR_STARTING && !paired)) {
         return;
     }
-    if (r->err == ESP_OK && r->http_status == 200 && r->token[0] != '\0') {
+    if (paired) {
         store_pairing(r);
         new_generation();
         s_pair.banner[0] = '\0';
@@ -1036,14 +1065,9 @@ static void handle_request(app_request_t *req, uint32_t now)
             return;
         }
         const esp_err_t err = storage_set_server_url(base);
+        /* Degraded storage: the URL applies until the next reset, starting with this reconnect. */
+        strlcpy(s_url_unsaved, err == ESP_OK ? "" : base, sizeof(s_url_unsaved));
         reconnect_now(now);
-        if (err != ESP_OK) {
-            /* Degraded storage: the URL applies until the next reset. */
-            strlcpy(s_url_text, base, sizeof(s_url_text));
-            strlcpy(s_info.server, base, sizeof(s_info.server));
-            s_url = url;
-            s_url_valid = true;
-        }
         app_request_complete(true, err == ESP_OK ? "" : "in use; not saved (storage error)");
         return;
     }
@@ -1087,6 +1111,8 @@ static void handle_request(app_request_t *req, uint32_t now)
             return;
         }
         s_info.paired = storage_get_pairing(s_token, NULL);
+        /* The restored token belongs to the restored server, not to a URL that could not be saved. */
+        s_url_unsaved[0] = '\0';
         reconnect_now(now);
         app_request_complete(true, "");
         return;
@@ -1430,9 +1456,15 @@ static void render(uint32_t now)
     }
     if (app_power_lowbatt()) {
         s_flow_shown = false;
+        s_lowbatt_shown = true;
         app_flow_hide_banner();
         show(UI_SCREEN_LOWBATT);
         return;
+    }
+    if (s_lowbatt_shown) {
+        /* A press made on the warning ends unheard: it must not decide the card that comes back. */
+        s_lowbatt_shown = false;
+        app_btn_arm(now, 0);
     }
     render_status_bar();
     uint32_t sleep_ms;

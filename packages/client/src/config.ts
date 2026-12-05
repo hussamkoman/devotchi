@@ -329,8 +329,15 @@ export class ConfigStore {
       const [pidText, timeText] = holder.split(" ");
       const pid = Number(pidText);
       const time = Number(timeText);
-      const stale =
-        !Number.isInteger(pid) || !Number.isFinite(time) || Date.now() - time > LOCK_STALE_MS || !pidAlive(pid);
+      let stale: boolean;
+      if (Number.isInteger(pid) && pid > 0 && Number.isFinite(time)) {
+        stale = Date.now() - time > LOCK_STALE_MS || !pidAlive(pid);
+      } else {
+        // Empty or garbled: its holder may still be writing it, so only its age makes it stale.
+        const info = await stat(this.lockPath).catch(() => null);
+        if (info === null) continue;
+        stale = Date.now() - info.mtimeMs > LOCK_STALE_MS;
+      }
       if (stale) {
         const again = await readFile(this.lockPath, "utf8").catch(() => null);
         if (again === holder) await unlink(this.lockPath).catch(() => undefined);
@@ -338,7 +345,7 @@ export class ConfigStore {
       }
       if (Date.now() - started > LOCK_WAIT_MS) {
         throw new ConfigError(
-          `${this.lockPath} is held by process ${pid}; if no devotchi command is running, delete the file`,
+          `${this.lockPath} is held by ${pid > 0 ? `process ${pid}` : "another process"}; if no devotchi command is running, delete the file`,
         );
       }
       await sleep(25 + Math.random() * 50);

@@ -313,8 +313,12 @@ static const char *wrap_line(const char *p, size_t cols, size_t *len)
         }
         *len = n;
     }
+    /* The break takes the spaces after it and a '\n' right behind them. */
     const char *next = p + n;
     while (*next == ' ') {
+        next++;
+    }
+    if (*next == '\n') {
         next++;
     }
     return *next != '\0' ? next : NULL;
@@ -338,10 +342,10 @@ size_t text_wrap_lines_first(const char *src, size_t cols)
     const char *p = src;
     while (p != NULL && *p != '\0' && cols > 0) {
         size_t len;
-        const char *line = p;
         p = wrap_line(p, cols, &len);
         lines++;
-        if (line[len] == '\n' || line[len] == '\0') {
+        /* The first line ends where a line ends at the text or a '\n'. */
+        if (p == NULL || p[-1] == '\n') {
             break;
         }
     }

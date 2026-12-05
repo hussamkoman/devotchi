@@ -153,6 +153,7 @@ export async function createServer(input: ServerConfigInput): Promise<DevotchiSe
   ws.handle("question_response", (conn, msg) => permissions.onQuestionResponse(conn, msg.id, msg.answers));
   ws.handle("extend", (conn, msg) => permissions.onExtend(conn, msg.id));
   ws.onConsumerRegistered((conn, room) => permissions.onConsumerRegistered(conn, room));
+  ws.onConsumerRegistered((conn, room) => time.onConsumerRegistered(conn, room));
   ws.handle("telemetry", (conn, msg) => devices.onTelemetry(conn, msg));
   ws.handle("pets", (conn, msg, room) => pets.onPets(conn, msg, room));
   ws.onConnectionClosed((conn, room) => {

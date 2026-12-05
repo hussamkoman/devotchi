@@ -1158,6 +1158,10 @@ static const struct {
 /* The sample cards (83, 84) carry constant content and the id `sample`, which no serialiser accepts. */
 static void sample_open(bool question, uint32_t now)
 {
+    /* A sample that replaces an open sample card gets a card of its own at the next render. */
+    if (strcmp(s_card_id, "sample") == 0) {
+        s_card_id[0] = '\0';
+    }
     memset(&s_sample, 0, sizeof(s_sample));
     strlcpy(s_sample.id, "sample", sizeof(s_sample.id));
     strlcpy(s_sample.project, "devotchi", sizeof(s_sample.project));

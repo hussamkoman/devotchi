@@ -48,7 +48,7 @@ import {
 } from "@devotchi/shared";
 import type { Db } from "../db/index.js";
 import { touchDeviceHold } from "../db/devices.js";
-import type { Logger } from "../log.js";
+import { errorFields, type Logger } from "../log.js";
 import type { Conn } from "../rooms/conn.js";
 import type { Room, RoomRegistry } from "../rooms/registry.js";
 
@@ -594,7 +594,12 @@ export class PermissionManager {
 
   private writeHold(conn: Conn, at: number): void {
     conn.lastHoldWrittenAt = at;
-    touchDeviceHold(this.db, conn.tokenId, at);
+    try {
+      touchDeviceHold(this.db, conn.tokenId, at);
+    } catch (err) {
+      // A failed registry write (or a closed database during shutdown) must not keep held requests from settling.
+      this.log.warn("device hold write failed", errorFields(err));
+    }
   }
 
   /** One timer per request, set to its next deadline: ACK or HOLD while CREATED, ALIVE or HOLD while HELD. */

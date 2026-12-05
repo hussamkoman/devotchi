@@ -225,6 +225,22 @@ static void test_guard_boot_grace(void)
     TEST_ASSERT_TRUE(s_out.allow_light_sleep);
 }
 
+/* Past 2^31 ms of uptime the wrapped clock reads as "before boot"; the grace must stay over. */
+static void test_boot_grace_stays_over_after_wrap(void)
+{
+    reset(0);
+    s_in.screen_timeout_s = 1;
+    s_in.deep_timeout_ms = 5000;
+    at(GRACE_MS);
+    TEST_ASSERT_TRUE(s_out.enter_deep_sleep);
+    const uint32_t late = 0x80000000u + GRACE_MS;
+    s_in.last_user_ms = late - 10000u;
+    s_in.last_agent_ms = late - 10000u;
+    at(late);
+    TEST_ASSERT_EQUAL(0, s_out.blockers & POWER_BLOCK_BOOT_GRACE);
+    TEST_ASSERT_TRUE(s_out.enter_deep_sleep);
+}
+
 static void test_guard_never(void)
 {
     deep_due_setup();
@@ -564,6 +580,66 @@ static void test_wrap_around_battery_timers(void)
     TEST_ASSERT_FALSE(s_out.enter_deep_sleep);
     at(boot + GRACE_MS + POWER_FSM_LOWBATT_MS);
     TEST_ASSERT_TRUE(s_out.enter_deep_sleep);
+}
+
+#define HOUR_MS 3600000u
+
+/* Screen timeout Never on USB: the clock stays on through 2^31 and 2^32 ms without a press. */
+static void test_clock_stays_past_long_idle(void)
+{
+    reset(0);
+    s_in.boot_grace_s = 0;
+    s_in.ext_power = true;
+    s_in.agent_idle = true;
+    s_in.screen_timeout_s = 0;
+    s_in.last_user_ms = 0;
+    s_in.last_agent_ms = 0;
+    for (uint32_t h = 1; h <= 1300; h++) {
+        at(h * HOUR_MS);
+        TEST_ASSERT_TRUE(s_out.show_clock);
+        TEST_ASSERT_TRUE(s_out.idle_ms >= POWER_FSM_NEVER_CLOCK_MS);
+        TEST_ASSERT_TRUE(s_out.agent_idle_ms >= POWER_FSM_NEVER_CLOCK_MS);
+    }
+    /* A press after all that still counts. */
+    const uint32_t now = 1300u * HOUR_MS + 1000u;
+    s_in.last_user_ms = now;
+    at(now);
+    TEST_ASSERT_FALSE(s_out.show_clock);
+    TEST_ASSERT_EQUAL_UINT32(0, s_out.idle_ms);
+}
+
+static void test_card_close_ages_past_long_idle(void)
+{
+    reset(0);
+    s_in.boot_grace_s = 0;
+    s_in.ext_power = true;
+    s_in.agent_idle = true;
+    s_in.screen_timeout_s = 0;
+    s_in.card_visible = true;
+    at(1000);
+    s_in.card_visible = false;
+    at(2000);
+    for (uint32_t h = 1; h <= 1300; h++) {
+        at(h * HOUR_MS);
+        TEST_ASSERT_TRUE(s_out.show_clock);
+    }
+}
+
+static void test_forced_stage_holds_past_long_idle(void)
+{
+    reset(0);
+    s_in.boot_grace_s = 0;
+    s_in.ext_power = true;
+    at(1000);
+    power_fsm_force_stage(&s_fsm, POWER_STAGE_ACTIVE, s_in.last_user_ms);
+    for (uint32_t h = 1; h <= 1300; h++) {
+        at(h * HOUR_MS);
+        expect_stage(POWER_STAGE_ACTIVE);
+    }
+    /* Forced again once the stamp has aged: it still holds. */
+    power_fsm_force_stage(&s_fsm, POWER_STAGE_ACTIVE, s_in.last_user_ms);
+    at(1301u * HOUR_MS);
+    expect_stage(POWER_STAGE_ACTIVE);
 }
 
 static void test_timestamp_ahead_of_now(void)
@@ -908,6 +984,7 @@ int main(void)
     RUN_TEST(test_guard_usb_host);
     RUN_TEST(test_guard_provisioning);
     RUN_TEST(test_guard_boot_grace);
+    RUN_TEST(test_boot_grace_stays_over_after_wrap);
     RUN_TEST(test_guard_never);
     RUN_TEST(test_guard_stage);
     RUN_TEST(test_dry_run_ignores_usb_host_for_deep_only);
@@ -932,6 +1009,9 @@ int main(void)
     RUN_TEST(test_wrap_around);
     RUN_TEST(test_wrap_around_battery_timers);
     RUN_TEST(test_timestamp_ahead_of_now);
+    RUN_TEST(test_clock_stays_past_long_idle);
+    RUN_TEST(test_card_close_ages_past_long_idle);
+    RUN_TEST(test_forced_stage_holds_past_long_idle);
     RUN_TEST(test_reconnect_loop_on_battery_reaches_deep_sleep);
     RUN_TEST(test_names);
     RUN_TEST(test_card_visible_holds_active);

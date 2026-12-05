@@ -602,6 +602,20 @@ describe("time", () => {
     expect(await c.awaitMessage("time")).toMatchObject({ serverTime: now + 60 * 60_000, utcOffsetMin: 330 });
   });
 
+  it("sends an offset change that comes before the first check after a register", async () => {
+    const { t, token, roomId, join } = await setup();
+    await t.fetch("/api/room/settings", { method: "PUT", token, json: { timeZone: "Europe/Berlin" } });
+    const time = t.server.internals.time;
+    // No capable consumer yet: the room has no clock.
+    time.tick(Date.now());
+    const c = await join(ALL_CAPS);
+    // Half a year earlier the zone has the other daylight-saving offset; that time is within the hourly resend.
+    const other = Date.now() - 182 * 24 * 60 * 60_000;
+    expect(time.offsetOf(roomId, other)).not.toBe(time.offsetOf(roomId, Date.now()));
+    time.tick(other);
+    expect(await c.awaitMessage("time")).toMatchObject({ utcOffsetMin: time.offsetOf(roomId, other) });
+  });
+
   it("rejects a zone the runtime does not know; \"\" is the process zone", async () => {
     const { t, token } = await setup();
     const bad = await t.fetch("/api/room/settings", { method: "PUT", token, json: { timeZone: "Mars/Olympus" } });

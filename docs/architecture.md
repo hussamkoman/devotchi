@@ -461,8 +461,12 @@ Rules:
   boot). The library's auto-reconnect is disabled; every reconnect goes
   through this cycle.
 - Received messages are copied into one of six 4 KB buffers from a static
-  pool (PSRAM) and parsed in the `app` task. With the pool exhausted a
-  message is dropped and counted.
+  pool (PSRAM) and parsed in the `app` task. With the pool exhausted the
+  `ws` task waits up to 1 s for a free buffer, which holds back the socket;
+  after that the message is dropped and counted.
+- A 3xx answer to the upgrade is a refused upgrade: the client never follows
+  it (the token would go to the host it names), the same rule as the HTTP
+  jobs.
 - Sending on the WebSocket uses a 1 s timeout
   (`CONFIG_ESP_WS_CLIENT_SEPARATE_TX_LOCK=y`, so a send does not wait for a
   read in progress). Two consecutive failed sends, or a transport error
