@@ -406,25 +406,35 @@ function finish(raw: RawCall): FormattedToolCall {
 
 // --- Formatters ---
 
-function diffDetails(oldText: string, newText: string, oldCount: number, newCount: number): string {
+/** The count line, with a note (`replace all`, a notebook edit mode) the change lines alone do not show. */
+function countLine(counts: string, note: string | undefined): string {
+  return note === undefined ? counts : `${counts}, ${note}`;
+}
+
+function diffDetails(oldText: string, newText: string, oldCount: number, newCount: number, note?: string): string {
   const removed = lines(oldText)
     .slice(0, DIFF_PREVIEW_LINES)
     .map((line) => `- ${line}`);
   const added = lines(newText)
     .slice(0, DIFF_PREVIEW_LINES)
     .map((line) => `+ ${line}`);
-  return [`-${oldCount} +${newCount} lines`, ...removed, ...added].join("\n");
+  return [countLine(`-${oldCount} +${newCount} lines`, note), ...removed, ...added].join("\n");
 }
 
 /** Protocol 14.2 `cmd` of a file change: the path, `+A -B lines`, then every removed and added line. */
-function changeCmd(path: ResolvedPath | undefined, changes: { oldText: string; newText: string }[]): string {
+function changeCmd(
+  path: ResolvedPath | undefined,
+  changes: { oldText: string; newText: string }[],
+  note?: string,
+): string {
   const removed = changes.flatMap((change) => lines(change.oldText));
   const added = changes.flatMap((change) => lines(change.newText));
   const body = changes.flatMap((change) => [
     ...lines(change.oldText).map((line) => `- ${line}`),
     ...lines(change.newText).map((line) => `+ ${line}`),
   ]);
-  return [path ? path.display : "(no path)", `+${added.length} -${removed.length} lines`, ...body].join("\n");
+  const counts = countLine(`+${added.length} -${removed.length} lines`, note);
+  return [path ? path.display : "(no path)", counts, ...body].join("\n");
 }
 
 function formatMcp(name: string, input: unknown): RawCall {
@@ -488,13 +498,14 @@ function formatUnsafe(toolName: unknown, toolInput: unknown, cwd: string | undef
       const path = pathOf("file_path");
       const oldText = clean(str(input.old_string) ?? "");
       const newText = clean(str(input.new_string) ?? "");
-      const details = diffDetails(oldText, newText, lines(oldText).length, lines(newText).length);
+      const note = input.replace_all === true ? "replace all" : undefined;
+      const details = diffDetails(oldText, newText, lines(oldText).length, lines(newText).length, note);
       return {
         tool: "Edit",
         summary: `Edit ${shown(path)}`,
         details,
         ...pathRisk(path),
-        cmd: changeCmd(path, [{ oldText, newText }]),
+        cmd: changeCmd(path, [{ oldText, newText }], note),
       };
     }
     case "MultiEdit": {
@@ -505,11 +516,15 @@ function formatUnsafe(toolName: unknown, toolInput: unknown, cwd: string | undef
         newText: clean(str(edit.new_string) ?? ""),
       }));
       const count = (texts: string[]) => texts.reduce((sum, text) => sum + lines(text).length, 0);
+      const replaceAll = edits.flatMap((edit, index) => (edit.replace_all === true ? [index + 1] : []));
+      const note =
+        replaceAll.length === 0 ? undefined : `replace all in edit${replaceAll.length === 1 ? "" : "s"} ${replaceAll.join(" ")}`;
       const details = diffDetails(
         changes[0]?.oldText ?? "",
         changes[0]?.newText ?? "",
         count(changes.map((c) => c.oldText)),
         count(changes.map((c) => c.newText)),
+        note,
       );
       const noun = edits.length === 1 ? "edit" : "edits";
       return {
@@ -517,7 +532,7 @@ function formatUnsafe(toolName: unknown, toolInput: unknown, cwd: string | undef
         summary: `Edit ${shown(path)} (${edits.length} ${noun})`,
         details,
         ...pathRisk(path),
-        cmd: changeCmd(path, changes),
+        cmd: changeCmd(path, changes, note),
       };
     }
     case "Write": {
@@ -539,13 +554,18 @@ function formatUnsafe(toolName: unknown, toolInput: unknown, cwd: string | undef
     case "NotebookEdit": {
       const path = pathOf("notebook_path");
       const source = str(input.new_source);
+      const mode = (str(input.edit_mode) ?? "replace").replace(/\s+/g, " ");
+      const cell = str(input.cell_id)?.replace(/\s+/g, " ");
+      // Which cell and whether it is replaced, inserted or deleted: new_source alone does not say.
+      const note =
+        mode === "replace" && cell === undefined ? undefined : `${mode} cell${cell === undefined ? "" : ` ${cell}`}`;
       const details = source === undefined ? undefined : lines(clean(source)).slice(0, WRITE_PREVIEW_LINES).join("\n");
       return {
         tool: "NotebookEdit",
         summary: `Edit notebook ${shown(path)}`,
         details,
         ...pathRisk(path),
-        cmd: changeCmd(path, [{ oldText: "", newText: clean(source ?? "") }]),
+        cmd: changeCmd(path, [{ oldText: "", newText: clean(source ?? "") }], note),
       };
     }
     case "WebFetch": {
