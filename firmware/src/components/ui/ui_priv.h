@@ -196,8 +196,9 @@ void screen_pet_set_banner(bool shown);
 /** Marks an object whose labels ui_get_texts() skips because the screen command reports them separately. */
 #define UI_FLAG_NO_TEXT LV_OBJ_FLAG_USER_2
 
-/** Longest label text ui_label_set() keeps (a details page and its line breaks, in UTF-8). */
-#define UI_LABEL_TEXT_SIZE  320
+/** Longest label text ui_label_set() keeps (a question's whole text, a details page and its line breaks, in UTF-8). */
+#define UI_LABEL_TEXT_SIZE  512
+_Static_assert(UI_LABEL_TEXT_SIZE >= PROTO_Q_TEXT_SIZE, "the question read page shows the whole text");
 
 /** Screen object with the theme background and no scrolling. */
 lv_obj_t *ui_screen_base_create(void);
@@ -223,7 +224,8 @@ lv_obj_t *ui_icon(lv_obj_t *parent, const char *icon, lv_color_t color, int32_t 
 
 /**
  * Sets text that may come from outside (text_sanitize_device()) and updates
- * the label only when it changed. Caller holds the ui lock.
+ * the label only when it changed. Keeps a hash of the text in the label's user
+ * data. Caller holds the ui lock.
  */
 void ui_label_set(lv_obj_t *label, const char *text);
 
