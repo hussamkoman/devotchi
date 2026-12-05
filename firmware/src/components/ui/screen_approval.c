@@ -187,19 +187,23 @@ static void apply_tabs(const ui_approval_t *a, card_row_t focused)
     ui_screen_set_tabs(UI_SCREEN_APPROVAL, &t);
 }
 
-/* `Claude: "words"` with the label in slate; '#' starts a recolour command, so it is doubled. */
-static void words_text(char *dst, size_t cap, const char *words, bool claude)
+/*
+ * `Claude: "words"` with the label in slate. LVGL 9.5 draws the "##" escape as
+ * '#' but measures it as a colour command, so words with a '#' go out without
+ * recolour and the label takes their colour. Returns whether dst recolours.
+ */
+static bool words_text(char *dst, size_t cap, const char *words, bool claude)
 {
     static char clean[UI_LABEL_TEXT_SIZE];
     text_sanitize_device(clean, sizeof(clean), words);
-    size_t n = (size_t)snprintf(dst, cap, "%s", claude ? UI_RECOLOR_SLATE " Claude:# \xE2\x80\x9C" : "");
-    for (const char *p = clean; *p != '\0' && n + 5 < cap; p++) {
-        if (*p == '#') {
-            dst[n++] = '#';
-        }
+    const bool recolor = strchr(clean, '#') == NULL;
+    const char *label = !claude ? "" : recolor ? UI_RECOLOR_SLATE " Claude:# \xE2\x80\x9C" : "Claude: \xE2\x80\x9C";
+    size_t n = (size_t)snprintf(dst, cap, "%s", label);
+    for (const char *p = clean; *p != '\0' && n + 4 < cap; p++) {
         dst[n++] = *p;
     }
     strlcpy(dst + n, claude ? "\xE2\x80\x9D" : "", cap - n);
+    return recolor;
 }
 
 static void apply_card(const ui_approval_t *a, lv_color_t color)
@@ -258,16 +262,23 @@ static void apply_card(const ui_approval_t *a, lv_color_t color)
         s_words_lines = words_lines;
     }
     static char words[UI_LABEL_TEXT_SIZE];
-    words_text(words, sizeof(words), a->words, a->words_claude);
+    lv_label_set_recolor(s_words, words_text(words, sizeof(words), a->words, a->words_claude));
     ui_set_hidden(s_words, a->words == NULL || a->words[0] == '\0');
     ui_label_set(s_words, words);
 
+    /* The session id in slate; a '#' in the names would be read as a colour command, so then one colour. */
     static char foot[96];
-    if (a->sid != NULL && a->sid[0] != '\0') {
-        snprintf(foot, sizeof(foot), "%s " UI_RECOLOR_SLATE " \xC2\xB7 %s#", a->project, a->sid);
+    const char *project = a->project != NULL ? a->project : "";
+    const bool sid = a->sid != NULL && a->sid[0] != '\0';
+    const bool recolor = sid && strchr(project, '#') == NULL && strchr(a->sid, '#') == NULL;
+    if (recolor) {
+        snprintf(foot, sizeof(foot), "%s " UI_RECOLOR_SLATE " \xC2\xB7 %s#", project, a->sid);
+    } else if (sid) {
+        snprintf(foot, sizeof(foot), "%s \xC2\xB7 %s", project, a->sid);
     } else {
-        strlcpy(foot, a->project != NULL ? a->project : "", sizeof(foot));
+        strlcpy(foot, project, sizeof(foot));
     }
+    lv_label_set_recolor(s_foot, recolor);
     ui_label_set(s_foot, foot);
     w_countdown_set(s_bar, a->remaining_permille, a->remaining_s, color);
 }

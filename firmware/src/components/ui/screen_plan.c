@@ -174,9 +174,14 @@ static void apply_card(const ui_plan_t *p)
     }
     ui_set_hidden(s_notice, !notice);
     ui_label_set(s_notice, line);
+    /* The step count in slate; a '#' in the project would be read as a colour command, so then one colour. */
     static char foot[64];
-    snprintf(foot, sizeof(foot), "%s " UI_RECOLOR_SLATE " \xC2\xB7 %u step%s#", p->project != NULL ? p->project : "",
-             p->n_steps + p->more, p->n_steps + p->more == 1 ? "" : "s");
+    const char *project = p->project != NULL ? p->project : "";
+    const bool recolor = strchr(project, '#') == NULL;
+    const unsigned steps = p->n_steps + p->more;
+    snprintf(foot, sizeof(foot), recolor ? "%s " UI_RECOLOR_SLATE " \xC2\xB7 %u step%s#" : "%s \xC2\xB7 %u step%s",
+             project, steps, steps == 1 ? "" : "s");
+    lv_label_set_recolor(s_foot, recolor);
     ui_label_set(s_foot, foot);
     ui_set_hidden(s_sent, !p->sent);
     w_countdown_set(s_bar, p->remaining_permille, p->remaining_s, UI_C_SKY);
