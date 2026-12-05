@@ -52,6 +52,8 @@ static uint32_t s_forced_wake_s;
 static uint16_t s_dim_s;
 static uint16_t s_deep_min;
 static uint8_t s_brightness;
+/* The boot grace has run out; a USB host seen after it does not turn on dry-run. */
+static bool s_grace_over;
 
 /* Written by the app task, read by the console under s_view_mux. */
 static portMUX_TYPE s_view_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -84,7 +86,11 @@ static void build_input(uint32_t now, power_fsm_input_t *in)
     power_battery_t b;
     power_get_battery(&b);
     const bool usb_host = power_usb_host();
-    if (usb_host && now < (uint32_t)CONFIG_DEVOTCHI_PWR_BOOT_GRACE_S * 1000u) {
+    /* Latched: the millisecond clock wraps after 49.7 days and would otherwise reopen the grace. */
+    if (!s_grace_over && now >= (uint32_t)CONFIG_DEVOTCHI_PWR_BOOT_GRACE_S * 1000u) {
+        s_grace_over = true;
+    }
+    if (usb_host && !s_grace_over) {
         taskENTER_CRITICAL(&s_view_mux);
         s_usb_seen_in_grace = true;
         taskEXIT_CRITICAL(&s_view_mux);
@@ -207,7 +213,7 @@ static void apply(uint32_t now, const power_fsm_output_t *out)
     } else if (out->stage != POWER_STAGE_OFF && out->backlight_pct != prev.backlight_pct) {
         display_set_brightness(out->backlight_pct);
     }
-    /* Retried until the driver has started (the first wifi_connect). */
+    /* Retried until the WiFi driver reports that it has started. */
     if (!s_wifi_ps_set || out->wifi_ps != prev.wifi_ps) {
         s_wifi_ps_set = wifi_set_power_save(out->wifi_ps == POWER_WIFI_PS_MAX) == ESP_OK;
     }
