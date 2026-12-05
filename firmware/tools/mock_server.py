@@ -13,7 +13,8 @@ Every event is printed to stdout as one JSON object per line with a timestamp
 ("t", seconds since the epoch): received frames, upgrades, HTTP requests,
 connections opening and closing.
 
-Control, as lines on stdin or as the body of POST /_ctl:
+Control, as lines on stdin or as the body of POST /_ctl (from this machine only,
+unless --lan-ctl):
   send <json>                      one text frame to every WebSocket
   send-fragmented <json> <n>       the same as a text frame (FIN=0) plus continuation frames, n frames in all
   send-fragmented-ping <json> <n>  like send-fragmented, with a ping frame between the fragments
@@ -45,6 +46,7 @@ Control, as lines on stdin or as the body of POST /_ctl:
 import argparse
 import base64
 import hashlib
+import ipaddress
 import json
 import os
 import secrets
@@ -593,7 +595,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path = self.path.partition("?")[0]
         if path == "/_ctl":
-            result = self.state.control(self._body().decode("utf-8", "replace"))
+            body = self._body()
+            if not self.state.args.lan_ctl and not ipaddress.ip_address(self.client_address[0]).is_loopback:
+                self._error(403, "forbidden", "/_ctl answers only this machine (--lan-ctl)")
+                return
+            result = self.state.control(body.decode("utf-8", "replace"))
             self._json(200 if result.get("ok") else 400, result)
             return
         if self.state.stalled:
@@ -736,6 +742,7 @@ def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=18090)
+    parser.add_argument("--lan-ctl", action="store_true", help="accept POST /_ctl from other hosts, not only loopback")
     parser.add_argument("--tls", nargs=2, metavar=("CERT", "KEY"), help="serve wss/https with this certificate")
     parser.add_argument("--proto", type=int, default=2, choices=(1, 2),
                         help="1 answers like a v1 server: no /health, no pairing routes")
