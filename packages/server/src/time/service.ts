@@ -5,6 +5,7 @@
 import { buildTime, serialize, utcOffsetMinutes } from "@devotchi/shared";
 import type { Db } from "../db/index.js";
 import { getRoomTimeZone } from "../db/room-settings.js";
+import type { Conn } from "../rooms/conn.js";
 import type { Room, RoomRegistry } from "../rooms/registry.js";
 
 export interface TimeServiceDeps {
@@ -45,9 +46,15 @@ export class TimeService {
   }
 
   /**
-   * One check of every room. A room's clock starts when it first has a
-   * capable consumer: those consumers just got the offset in register_ack.
+   * A consumer registered and got the offset in register_ack. The room's clock
+   * starts here, so an offset change before the next check is still sent.
    */
+  onConsumerRegistered(conn: Conn, room: Room, now = Date.now()): void {
+    if (conn.caps.size === 0 || this.clocks.has(room)) return;
+    this.clocks.set(room, { offset: this.offsetOf(room.id, now), sentAt: now });
+  }
+
+  /** One check of every room. */
   tick(now: number): void {
     for (const room of this.deps.rooms.all()) {
       if (capableConsumers(room).length === 0) {
