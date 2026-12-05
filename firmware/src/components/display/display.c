@@ -162,6 +162,22 @@ static esp_err_t init_backlight(void)
     return ledc_channel_config(&channel);
 }
 
+/*
+ * Hardware reset, SLPOUT and the orientation and colour settings of this
+ * panel as mounted (confirmed on the hardware). A wake runs it too, so a
+ * controller that lost its registers while the panel slept comes back.
+ */
+static esp_err_t setup_panel(void)
+{
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_reset(s_panel), TAG, "reset");
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_init(s_panel), TAG, "init");
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_invert_color(s_panel, true), TAG, "invert");
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_swap_xy(s_panel, true), TAG, "swap_xy");
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_mirror(s_panel, false, true), TAG, "mirror");
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_disp_on_off(s_panel, true), TAG, "disp on");
+    return ESP_OK;
+}
+
 static esp_err_t init_panel(void)
 {
     const spi_bus_config_t bus = {
@@ -200,15 +216,7 @@ static esp_err_t init_panel(void)
         .reset_gpio_num = BOARD_PIN_DISP_RST,
     };
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_st7789(io, &panel_cfg, &s_panel), TAG, "st7789");
-
-    /* Orientation and colour settings of this panel as mounted; confirmed on the hardware. */
-    ESP_RETURN_ON_ERROR(esp_lcd_panel_reset(s_panel), TAG, "reset");
-    ESP_RETURN_ON_ERROR(esp_lcd_panel_init(s_panel), TAG, "init");
-    ESP_RETURN_ON_ERROR(esp_lcd_panel_invert_color(s_panel, true), TAG, "invert");
-    ESP_RETURN_ON_ERROR(esp_lcd_panel_swap_xy(s_panel, true), TAG, "swap_xy");
-    ESP_RETURN_ON_ERROR(esp_lcd_panel_mirror(s_panel, false, true), TAG, "mirror");
-    ESP_RETURN_ON_ERROR(esp_lcd_panel_disp_on_off(s_panel, true), TAG, "disp on");
-    return ESP_OK;
+    return setup_panel();
 }
 
 static esp_err_t init_lvgl(void)
@@ -282,7 +290,7 @@ esp_err_t display_sleep(bool sleep)
             set_backlight(0);
         }
         /* The ST7789 driver already waits the 100 ms the controller needs after SLPIN/SLPOUT. */
-        err = esp_lcd_panel_disp_sleep(s_panel, sleep);
+        err = sleep ? esp_lcd_panel_disp_sleep(s_panel, true) : setup_panel();
         if (err == ESP_OK) {
             s_asleep = sleep;
         } else {

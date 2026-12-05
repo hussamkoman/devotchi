@@ -104,6 +104,8 @@ typedef struct {
  * Creates the `cpu` (ESP_PM_CPU_FREQ_MAX) and `no_ls` (ESP_PM_NO_LIGHT_SLEEP)
  * locks, takes both and then configures DFS from 40 MHz to the default CPU
  * frequency, with automatic light sleep when CONFIG_DEVOTCHI_PWR_LIGHT_SLEEP.
+ * The display, feedback and charger pads keep their awake configuration in
+ * light sleep.
  */
 esp_err_t power_pm_init(void);
 

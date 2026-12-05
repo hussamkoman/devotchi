@@ -45,6 +45,19 @@ static const sleep_pad_t SLEEP_PADS[] = {
 
 #define SLEEP_PAD_COUNT (sizeof(SLEEP_PADS) / sizeof(SLEEP_PADS[0]))
 
+/*
+ * IDF isolates every pad during automatic light sleep (no output, no pulls).
+ * These keep their awake configuration instead: a floating backlight or
+ * motor gate conducts, a floating panel reset can reset the ST7789, and the
+ * charger status lines lose their pull-ups and read as external power.
+ */
+static const gpio_num_t AWAKE_PADS[] = {
+    BOARD_PIN_DISP_BL,   BOARD_PIN_DISP_RST, BOARD_PIN_DISP_CS, BOARD_PIN_DISP_DC,   BOARD_PIN_DISP_MOSI,
+    BOARD_PIN_DISP_SCLK, BOARD_PIN_MOTOR,    BOARD_PIN_LED,     BOARD_PIN_PWR_CHRG, BOARD_PIN_PWR_STDBY,
+};
+
+#define AWAKE_PAD_COUNT (sizeof(AWAKE_PADS) / sizeof(AWAKE_PADS[0]))
+
 static const gpio_num_t WAKE_PINS[] = {BOARD_PIN_BTN_APPROVE, BOARD_PIN_BTN_REJECT, BOARD_PIN_BTN_ACTION};
 
 #define WAKE_PIN_COUNT (sizeof(WAKE_PINS) / sizeof(WAKE_PINS[0]))
@@ -110,6 +123,9 @@ void power_set_slept_for_battery(bool on)
 
 esp_err_t power_pm_init(void)
 {
+    for (size_t i = 0; i < AWAKE_PAD_COUNT; i++) {
+        ESP_RETURN_ON_ERROR(gpio_sleep_sel_dis(AWAKE_PADS[i]), TAG, "awake pad %d", AWAKE_PADS[i]);
+    }
     ESP_RETURN_ON_ERROR(esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "cpu", &s_cpu_lock), TAG, "cpu lock");
     ESP_RETURN_ON_ERROR(esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "no_ls", &s_no_ls_lock), TAG, "no_ls lock");
     /* Both are taken before DFS starts, so the CPU never drops below full speed during boot. */
