@@ -8,6 +8,7 @@
 #include "esp_attr.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -151,7 +152,9 @@ void app_clock_on_request(app_request_t *req)
             app_request_complete(false, "clock set <epoch_s> <offset_min>");
             return;
         }
-        if (!clock_valid(epoch_s * 1000) || !clock_offset_ok((int32_t)offset)) {
+        /* Checked before the multiplication, which would overflow beyond LLONG_MAX / 1000. */
+        if (epoch_s < 0 || epoch_s > LLONG_MAX / 1000 || !clock_valid(epoch_s * 1000) ||
+            !clock_offset_ok((int32_t)offset)) {
             app_request_complete(false, "epoch after 2026-01-01 and offset -720..840");
             return;
         }
