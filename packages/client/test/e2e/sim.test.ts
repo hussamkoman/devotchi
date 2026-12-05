@@ -62,6 +62,23 @@ describe("devotchi sim", () => {
     expect((await Promise.all(replies.slice(0, 4))).every((r) => JSON.stringify(r).includes("allow"))).toBe(true);
   });
 
+  it("plan and answer without a plan or question pending leave a queued permission alone", async () => {
+    world = await makeWorld();
+    const s = await startSim(world, { policy: { kind: "manual" } });
+    const reply = world.permission({ tool_input: { command: "echo hi" } });
+    await until(() => s.sim.requests.length === 1, 3000, "permission");
+    s.sim.command("plan stop");
+    s.sim.command("plan terminal");
+    s.sim.command("answer 0");
+    const errors = s.events.filter((e) => e.event === "error").map((e) => e.message);
+    expect(errors).toEqual(["no pending plan", "no pending plan", "no pending question"]);
+    expect(s.sent("decide")).toHaveLength(0);
+    expect(s.sent("permission_defer")).toHaveLength(0);
+    expect(s.sent("question_response")).toHaveLength(0);
+    expect(s.sim.approve()).toBe(true);
+    expect(JSON.stringify(await reply)).toContain("allow");
+  });
+
   it("--repair: after devices rm the sim forgets its state and shows a new pairing code", async () => {
     world = await makeWorld();
     const created = (await (await world.t.fetch("/api/pair", { method: "POST", json: {}, token: world.token })).json()) as { code: string };
