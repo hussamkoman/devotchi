@@ -462,11 +462,17 @@ class PetRun(FlowRun):
         try:
             self.cmd("pet freeze off")
         finally:
-            detail = super().step_restore()
-        for key, set_key in SET_KEYS.items():
-            if key not in ("brightness", "haptic"):
-                self.cmd(f"set {set_key} {self.settings[key]}")
-        self.cmd(f"set batt {self.settings['batt']}")
+            # Written before the pairing checks so a failed check still leaves the user's settings.
+            try:
+                if self.settings is not None:
+                    for key, set_key in SET_KEYS.items():
+                        if key not in ("brightness", "haptic"):
+                            self.cmd(f"set {set_key} {self.settings[key]}")
+                    self.cmd(f"set batt {self.settings['batt']}")
+            finally:
+                detail = super().step_restore()
+        if self.settings is None:
+            return detail
         state = self.board.state()
         current = {k: state["settings"][k] for k in SETTING_KEYS}
         check(current == self.settings, f"settings {current}, were {self.settings}")
