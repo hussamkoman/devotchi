@@ -25,7 +25,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from devotchi_serial import DEFAULT_PORT, ConsoleError  # noqa: E402
+from devotchi_serial import DEFAULT_PORT, ConsoleError, ConsoleTimeout  # noqa: E402
 from e2e_flow import Run, frame_of  # noqa: E402
 from e2e_link import FORBIDDEN_PORTS, StepFailed, check  # noqa: E402
 
@@ -245,7 +245,7 @@ class ShowcaseRun(Run):
         finally:
             try:
                 self.cmd("showcase off")
-            except ConsoleError:
+            except (ConsoleError, ConsoleTimeout):
                 pass
             ok = self.run_step("restore", self.step_restore) and ok
             self.mock.stop()
