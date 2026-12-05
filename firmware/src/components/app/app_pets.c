@@ -214,8 +214,8 @@ void app_pets_on_fetch(const net_job_result_t *r, uint32_t now)
     ESP_LOGI(TAG, "install %s rev %u: %s", s_pending.id, s_pending.rev, pet_result_name(res));
     if (selected) {
         selected_changed(s_pending.id);
-    } else if (res == PET_RESULT_OK && strcmp(s_pending.id, s_def.id) == 0) {
-        /* A new revision of the pet on screen. */
+    } else if (res == PET_RESULT_OK && strcmp(s_pending.id, s_selected) == 0) {
+        /* A new revision of the selected pet, or the pack that replaces its fallback. */
         load_selected();
     }
     send_pets(now, "install", s_pending.id, res);
