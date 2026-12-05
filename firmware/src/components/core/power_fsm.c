@@ -27,6 +27,22 @@ static uint32_t since(uint32_t now, uint32_t then)
     return (int32_t)(now - then) > 0 ? now - then : 0;
 }
 
+static uint32_t age(uint32_t now, uint32_t ms)
+{
+    return (int32_t)(now - ms) > (int32_t)POWER_FSM_MAX_AGE_MS ? now - POWER_FSM_MAX_AGE_MS : ms;
+}
+
+/* A new input value replaces the held stamp; an unchanged one keeps ageing from where it was held. */
+static uint32_t aged_input(power_fsm_stamp_t *s, uint32_t now, uint32_t raw)
+{
+    if (raw != s->raw_ms) {
+        s->raw_ms = raw;
+        s->ms = raw;
+    }
+    s->ms = age(now, s->ms);
+    return s->ms;
+}
+
 void power_fsm_init(power_fsm_t *f)
 {
     memset(f, 0, sizeof(*f));
@@ -36,7 +52,8 @@ void power_fsm_force_stage(power_fsm_t *f, power_stage_t stage, uint32_t last_us
 {
     f->forced = stage < POWER_STAGE_COUNT;
     f->forced_stage = stage;
-    f->seen_user_ms = last_user_ms;
+    /* The input stamp as the next update sees it, which may be the aged one. */
+    f->seen_user_ms = last_user_ms == f->user.raw_ms ? f->user.ms : last_user_ms;
     f->started = true;
 }
 
@@ -210,12 +227,18 @@ void power_fsm_update(power_fsm_t *f, const power_fsm_input_t *in, power_fsm_out
         f->card_closed = true;
         f->card_closed_ms = in->now_ms;
     }
-    uint32_t last_user = in->last_user_ms;
+    /* Every stamp stays within POWER_FSM_MAX_AGE_MS of now, so since() and newer() never see a wrapped difference. */
+    f->seen_user_ms = age(in->now_ms, f->seen_user_ms);
+    f->card_closed_ms = age(in->now_ms, f->card_closed_ms);
+    f->crit_since_ms = age(in->now_ms, f->crit_since_ms);
+    f->wake_since_ms = age(in->now_ms, f->wake_since_ms);
+    uint32_t last_user = aged_input(&f->user, in->now_ms, in->last_user_ms);
+    const uint32_t last_agent = aged_input(&f->agent, in->now_ms, in->last_agent_ms);
     if (f->card_closed && newer(f->card_closed_ms, last_user)) {
         last_user = f->card_closed_ms;
     }
     out->idle_ms = in->card_visible ? 0 : since(in->now_ms, last_user);
-    const uint32_t last_any = newer(in->last_agent_ms, last_user) ? in->last_agent_ms : last_user;
+    const uint32_t last_any = newer(last_agent, last_user) ? last_agent : last_user;
     out->agent_idle_ms = since(in->now_ms, last_any);
     out->deep_ms = in->ext_power ? in->usb_deep_timeout_ms : in->deep_timeout_ms;
 
