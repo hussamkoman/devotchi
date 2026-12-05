@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startTestServer, type TestServer } from "../../server/test/helpers.js";
@@ -144,6 +144,30 @@ describe("config file", () => {
     const pid = dead.pid!;
     await new Promise((resolve) => dead.on("exit", resolve));
     await writeFile(join(box.configDir, "config.lock"), `${pid} ${Date.now()} abcd`);
+    await store.setCredentials("http://a.test", { token: "t", roomId: "r" });
+    expect((await store.getCredentials("http://a.test"))?.token).toBe("t");
+  });
+
+  it("waits on a fresh empty lock whose holder is still writing it", async () => {
+    await mkdir(box.configDir, { recursive: true });
+    const lock = join(box.configDir, "config.lock");
+    await writeFile(lock, "");
+    let done = false;
+    const pending = store.setCredentials("http://a.test", { token: "t", roomId: "r" }).then(() => (done = true));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(done).toBe(false);
+    expect(await readFile(lock, "utf8")).toBe("");
+    await rm(lock);
+    await pending;
+    expect((await store.getCredentials("http://a.test"))?.token).toBe("t");
+  });
+
+  it("takes over an empty lock once it is older than the stale age", async () => {
+    await mkdir(box.configDir, { recursive: true });
+    const lock = join(box.configDir, "config.lock");
+    await writeFile(lock, "");
+    const old = new Date(Date.now() - 120_000);
+    await utimes(lock, old, old);
     await store.setCredentials("http://a.test", { token: "t", roomId: "r" });
     expect((await store.getCredentials("http://a.test"))?.token).toBe("t");
   });
