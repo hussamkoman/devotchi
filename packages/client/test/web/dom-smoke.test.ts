@@ -10,6 +10,10 @@ import { ALLOW, hookInput } from "../../../server/test/hook-helpers.js";
 import { makeWorld, type World } from "../e2e/helpers.js";
 import { until } from "../helpers.js";
 import { startWebServer, type Dashboard } from "../../src/web-server.js";
+import { ARM_MS } from "../../web/src/views/requests.js";
+
+/** A new card ignores keys and clicks until it has been shown for ARM_MS. */
+const waitArmed = () => new Promise((resolve) => setTimeout(resolve, ARM_MS + 100));
 
 const WEB_DIR = fileURLToPath(new URL("../../dist/web", import.meta.url));
 
@@ -67,6 +71,7 @@ describe("web UI in a DOM", () => {
     // The tab is visible, so the dashboard acked: the server shows it as a holder.
     await until(async () => (await world.t.fetch("/api/room", { token: world.token }).then((r) => r.json()) as { pending: { holders: string[] }[] }).pending[0]?.holders.includes("dashboard") === true, 3000, "dashboard holds the request");
 
+    await waitArmed();
     (card.querySelector("button.approve") as unknown as { click(): void }).click();
     expect(await reply).toEqual(ALLOW);
     await until(() => doc().querySelector(".card") === null, 3000, "card removed");
@@ -86,6 +91,7 @@ describe("web UI in a DOM", () => {
     const card = doc().querySelector('.card[data-kind="question"]')!;
     // The full description comes from GET /api/room/requests/:id through the proxy.
     await until(() => card.querySelector(".option-desc")?.textContent === "Component library", 3000, "full text");
+    await waitArmed();
     const inputs = [...card.querySelectorAll("fieldset")].map((f) => [...f.querySelectorAll("input")] as unknown as { click(): void }[]);
     inputs[0]![1]!.click();
     inputs[1]![0]!.click();
