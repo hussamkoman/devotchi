@@ -65,8 +65,13 @@ describe("deriveGrant: granted", () => {
       rule: "yarn run test:unit:*",
       expected: { rule: "yarn run test:unit", match: "prefix" },
     },
-    { name: "cargo check:*", command: "cargo check --all", rule: "cargo check:*", expected: { rule: "cargo check", match: "prefix" } },
-    { name: "go vet:*", command: "go vet ./...", rule: "go vet:*", expected: { rule: "go vet", match: "prefix" } },
+    { name: "exact go vet", command: "go vet ./...", rule: "go vet ./...", expected: { rule: "go vet ./...", match: "exact" } },
+    {
+      name: "a quoted argument",
+      command: "pnpm test 'a b'",
+      rule: "pnpm test 'a b'",
+      expected: { rule: "pnpm test 'a b'", match: "exact" },
+    },
     { name: "git status:*", command: "git status --short", rule: "git status:*", expected: { rule: "git status", match: "prefix" } },
     { name: "bun test:*", command: "bun test", rule: "bun test:*", expected: { rule: "bun test", match: "prefix" } },
     {
@@ -115,6 +120,15 @@ describe("deriveGrant: withheld, prefix not on the allowlist", () => {
     "ls -la:*",
     "pnpm run:*",
     "pnpm test --:*",
+    // Their arguments can run another program or write any file.
+    "cargo check:*",
+    "cargo test:*",
+    "go test:*",
+    "go build:*",
+    "go vet:*",
+    "git diff:*",
+    "git log:*",
+    "git show:*",
   ];
   for (const rule of rules) {
     it(rule, () => {
@@ -144,6 +158,16 @@ describe("deriveGrant: withheld, denylist on an exact rule", () => {
     "cargo run --release",
     "FOO=1 node evil.js",
     "/usr/local/bin/python3 x.py",
+    // Shell syntax hides the program from a literal comparison.
+    "'python3' build.py",
+    '"node" x.js',
+    "\\bash x",
+    "(bash x)",
+    "{ sh x; }",
+    "$SHELL x",
+    "`which sh` x",
+    "FOO=$(sh x) ls",
+    "FOO=`sh x` ls",
   ];
   for (const command of commands) {
     it(command, () => expect(grantFor({ name: command, command, rule: command })).toBeNull());
@@ -233,7 +257,9 @@ describe("deriveGrant: withheld, paths (rule 8)", () => {
 describe("SESSION_PREFIX_FAMILIES", () => {
   it("holds no family whose words can name another program", () => {
     const words = SESSION_PREFIX_FAMILIES.flatMap((family) => [...family.words]);
-    for (const banned of ["exec", "dlx", "x", "create", "-c", "-C", "-exec"]) expect(words).not.toContain(banned);
+    for (const banned of ["exec", "dlx", "x", "create", "-c", "-C", "-exec", "diff", "log", "show"]) expect(words).not.toContain(banned);
+    const programs = SESSION_PREFIX_FAMILIES.flatMap((family) => [...family.programs]);
+    for (const banned of ["go", "cargo"]) expect(programs).not.toContain(banned);
     for (const family of SESSION_PREFIX_FAMILIES) {
       for (const program of family.programs) expect(GRANT_DENIED_FIRST_WORDS).not.toContain(program);
     }

@@ -1179,6 +1179,9 @@ no `grant` and no consumer may offer a wider yes:
    nothing before or after).
 6. Denylist, for exact and prefix rules alike. Words are split on spaces; the
    *first word* is taken after its last `/`.
+   - The first word, and any leading `NAME=value` word, contains none of
+     `` " ' \ ` $ ( ) { } `` (quoting, escapes, substitutions and groups could
+     hide the program that runs).
    - The first word is not a shell, interpreter, wrapper or executor:
      `sh bash zsh fish dash ksh csh node deno python python2 python3 perl ruby
      php lua npx pnpx bunx uvx eval exec source . sudo doas su env xargs ssh
@@ -1205,12 +1208,13 @@ commands, so prefix grants are opt-in by family):
 |---|---|
 | Package scripts | `npm|pnpm|yarn|bun` + ` test|lint|build|typecheck|check|format` |
 | Named script | `npm|pnpm|yarn|bun` + ` run <script>`, `<script>` matching `[A-Za-z0-9:_-]{1,40}` |
-| Cargo | `cargo test|build|check|clippy|fmt` |
-| Go | `go test|build|vet` |
-| Git, read-only | `git status|diff|log|show` |
+| Git status | `git status` |
 
 Every other prefix suggestion (`timeout 60:*`, `pnpm exec:*`, `docker run:*`,
-`find .:*`, `git -c:*`, `make -C:*`, …) gets no `grant`. The list lives in one
+`find .:*`, `git -c:*`, `make -C:*`, …) gets no `grant`. Cargo, Go and
+`git diff|log|show` are left out on purpose: their arguments (`--config`,
+`-toolexec`, `-vettool`, `--output=<file>`) can run another program or write
+any file. An exact rule for such a command is still offered. The list lives in one
 constant (`SESSION_PREFIX_FAMILIES` in `packages/shared`); widening it is a
 reviewed change with tests.
 
