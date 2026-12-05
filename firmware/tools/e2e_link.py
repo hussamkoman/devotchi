@@ -266,8 +266,12 @@ class Run:
         self.host = self.args.host or host_address_for(state["link"]["ip"])
         self.url = f"ws://{self.host}:{self.args.mock_port}"
         self.measurements["original"] = self.original
-        self.cmd("pair-backup")
-        check(self.board.state()["hasBackup"] or not self.original["paired"], "pair-backup left no backup")
+        if self.original["paired"]:
+            self.cmd("pair-backup")
+            check(self.board.state()["hasBackup"], "pair-backup left no backup")
+        else:
+            # Unpairing at the end backs up the test pairing when no backup exists yet.
+            check(state["hasBackup"], "the board is not paired and has no pairing backup; pair it once and run again")
         return f"server={self.original['server']} source={self.original['serverSource']} paired={self.original['paired']}"
 
     def step_claim(self):
@@ -543,6 +547,8 @@ class Run:
             self.cmd("pair-restore")
         else:
             self.cmd("reset-pairing")
+            if self.board.state()["server"] != self.original["server"]:
+                self.cmd(f"server {self.original['server']}")
         state = self.board.state()
         for key in ("server", "serverSource", "paired", "wifiConfigured"):
             check(state[key] == self.original[key], f"{key} is {state[key]!r}, was {self.original[key]!r} at the start")

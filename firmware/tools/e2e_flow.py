@@ -260,8 +260,12 @@ class Run:
         host = self.args.host or host_address_for(state["link"]["ip"])
         self.url = f"{'wss' if self.tls else 'ws'}://{host}:{self.args.mock_port}"
         self.measurements["original"] = self.original
-        self.cmd("pair-backup")
-        check(self.board.state()["hasBackup"] or not self.original["paired"], "pair-backup left no backup")
+        if self.original["paired"]:
+            self.cmd("pair-backup")
+            check(self.board.state()["hasBackup"], "pair-backup left no backup")
+        else:
+            # Unpairing at the end backs up the test pairing when no backup exists yet.
+            check(state["hasBackup"], "the board is not paired and has no pairing backup; pair it once and run again")
         self.cmd(f"set brightness {TEST_BRIGHTNESS}")
         self.cmd(f"set haptic {TEST_HAPTIC}")
         return f"server={self.original['server']} source={self.original['serverSource']} paired={self.original['paired']}"
@@ -874,6 +878,8 @@ class Run:
             self.cmd("pair-restore")
         else:
             self.cmd("reset-pairing")
+            if self.board.state()["server"] != self.original["server"]:
+                self.cmd(f"server {self.original['server']}")
         if self.brightness is not None:
             self.cmd(f"set brightness {self.brightness}")
         if self.haptic is not None:
