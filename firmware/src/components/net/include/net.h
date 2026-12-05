@@ -19,7 +19,7 @@ typedef enum {
     NET_WIFI_FAIL_OTHER,
     NET_WIFI_FAIL_WRONG_PASSWORD,
     NET_WIFI_FAIL_NOT_FOUND,
-    /** Not a failure: the station left because wifi_connect() or the provisioning manager told it to. */
+    /** Not a failure: the station left because wifi_connect() disconnected it; an AP's reason 8 is OTHER. */
     NET_WIFI_FAIL_LEFT,
 } net_wifi_fail_t;
 
