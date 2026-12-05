@@ -307,6 +307,30 @@ describe("neutral resolutions", () => {
     expect((await roomState(t, token)).lastRequest).toMatchObject({ outcome: "neutral", detail: "holder_lost" });
   });
 
+  it("releases with holder_lost when the last-hold write fails on close", async () => {
+    const t = await start();
+    const { token, roomId } = await t.mintToken();
+    const device = t.deviceToken(roomId, "dv-0a1b2c", "desk");
+    const d = await track(consumer(t, device.token, { kind: "device", deviceId: "dv-0a1b2c" }));
+    const held = await requestPermission(t, token, d);
+    hold(d, held.id);
+    await until(async () => (await roomState(t, token)).pending[0]?.holders.length === 1);
+    // A second heartbeat inside holdWriteMs is only written when the socket closes.
+    await delay(5);
+    hold(d, held.id);
+    await delay(50);
+    const db = t.server.internals.db;
+    const run = db.run.bind(db);
+    db.run = (sql, ...params) => {
+      if (sql.includes("last_hold_at")) throw new Error("disk I/O error");
+      return run(sql, ...params);
+    };
+    cleanups.push(() => (db.run = run));
+    d.close();
+    expect(await held.reply).toEqual({});
+    expect((await roomState(t, token)).lastRequest).toMatchObject({ outcome: "neutral", detail: "holder_lost" });
+  });
+
   it("keeps a request when a consumer that was not holding it disconnects", async () => {
     const { t, token, c } = await setup();
     const bystander = await track(consumer(t, token, { kind: "dashboard" }));
