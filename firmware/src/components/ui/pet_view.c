@@ -96,6 +96,8 @@ struct pet_view {
     proto_mood_t mood;
     bool has_mood;
     pet_pose_t from, to, cur;
+    /* The pose of the last frame, the reaction blended in. */
+    pet_pose_t shown;
     uint32_t col_from, col_to, col_cur;
     int16_t aux_from[PET_PACK_AUX_COUNT], aux_to[PET_PACK_AUX_COUNT];
     int16_t aux_cur[PET_PACK_AUX_COUNT], aux_sel[PET_PACK_AUX_COUNT];
@@ -168,6 +170,16 @@ static uint32_t rand_cb(void *ctx)
 static bool reached(uint32_t at, uint32_t now)
 {
     return (int32_t)(now - at) >= 0;
+}
+
+/*
+ * A step deadline set to at most period ahead: due once reached, and also when
+ * it lies further ahead, which only a deadline left stale for days can.
+ */
+static bool step_due(uint32_t at, uint32_t now, uint32_t period)
+{
+    const uint32_t left = at - now;
+    return left == 0 || left > period;
 }
 
 static int32_t div_round(int32_t num, int32_t den)
@@ -866,6 +878,8 @@ static void step_animation(pet_view_t *v, uint32_t now, frame_t *f)
         }
     }
 
+    v->shown = f->p;
+
     /* Blink, glance, bob, jitter. */
     if (v->frozen) {
         v->blinking = false;
@@ -891,7 +905,7 @@ static void step_animation(pet_view_t *v, uint32_t now, frame_t *f)
     }
     if (v->frozen || f->p.jitter_px == 0) {
         v->jitter = 0;
-    } else if (reached(v->jitter_at, now)) {
+    } else if (step_due(v->jitter_at, now, JITTER_STEP_MS)) {
         v->jitter_at = now + JITTER_STEP_MS;
         v->jitter = (int16_t)((int32_t)(esp_random() % (uint32_t)(2 * f->p.jitter_px + 1)) - f->p.jitter_px);
     }
@@ -907,7 +921,7 @@ static void step_animation(pet_view_t *v, uint32_t now, frame_t *f)
                 continue;
             }
             if (o->wave == PET_WAVE_JITTER) {
-                if (reached(v->osc_at[i], now)) {
+                if (step_due(v->osc_at[i], now, o->period_ms)) {
                     v->osc_at[i] = now + o->period_ms;
                     v->osc_jitter[i] = pet_osc_value(o, now, 0, 0, esp_random());
                 }
@@ -919,7 +933,7 @@ static void step_animation(pet_view_t *v, uint32_t now, frame_t *f)
     }
 
     /* Lift for the sticky banner, 1 px per step. */
-    if (v->lift_px != v->lift_target && reached(v->lift_at, now)) {
+    if (v->lift_px != v->lift_target && step_due(v->lift_at, now, LIFT_STEP_MS)) {
         v->lift_px = (int16_t)(v->lift_px + (v->lift_target > v->lift_px ? 1 : -1));
         v->lift_at = now + LIFT_STEP_MS;
     }
@@ -1349,10 +1363,16 @@ void pet_view_set_def(pet_view_t *v, const pet_def_t *def)
     v->def = *def;
     v->react = PET_REACT_NONE;
     memset(v->anchor_q, 0, sizeof(v->anchor_q));
-    land_mood(v, v->has_mood ? v->mood : MOOD_IDLE, false, lv_tick_get());
+    /* Oscillator slots belong to the pet: the new one samples its own at once. */
+    memset(v->osc_jitter, 0, sizeof(v->osc_jitter));
+    const uint32_t now = lv_tick_get();
+    for (int i = 0; i < PET_PACK_MAX_OSC; i++) {
+        v->osc_at[i] = now;
+    }
+    land_mood(v, v->has_mood ? v->mood : MOOD_IDLE, false, now);
     v->has_mood = true;
     lv_obj_invalidate(v->obj);
-    render(v, lv_tick_get());
+    render(v, now);
 }
 
 void pet_view_set_scale(pet_view_t *v, uint8_t scale)
@@ -1459,8 +1479,8 @@ void pet_view_react(pet_view_t *v, pet_react_t r)
     }
     const uint32_t now = lv_tick_get();
     if (r == PET_REACT_NONE && v->react != PET_REACT_NONE) {
-        /* Back to the mood with the usual tween instead of a jump. */
-        v->from = v->cur;
+        /* Back to the mood with the usual tween from the pose shown, instead of a jump. */
+        v->from = v->shown;
         v->col_from = v->col_cur;
         memcpy(v->aux_from, v->aux_cur, sizeof(v->aux_from));
         v->drop_from = v->drop_cur;
